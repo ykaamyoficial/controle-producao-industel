@@ -264,13 +264,15 @@ class ProposalImportPersistenceService:
                 warnings=prepared.warnings,
             )
         except Exception as exc:
-            if _is_duplicate_error(exc):
+            duplicate = _duplicate_error(exc)
+            if duplicate is not None:
+                code, message = duplicate
                 return NomusProposalPersistenceResult(
                     proposal_number,
                     NomusPersistenceStatus.ALREADY_EXISTS,
                     warnings=prepared.warnings,
-                    error_code="PROPOSAL_NUMBER_ALREADY_EXISTS",
-                    error_message="Proposta ja cadastrada durante o processo.",
+                    error_code=code,
+                    error_message=message,
                 )
             failure = _failure_from_exception(proposal_number, exc, warnings=prepared.warnings)
             log.error(
@@ -557,17 +559,22 @@ def _exception_chain(exc: Exception):
         current = current.__cause__ or current.__context__
 
 
-def _is_duplicate_error(exc: Exception) -> bool:
+# PROPOSAL_NUMBER_DUPLICATE: a API achou outra proposta com a mesma chave canonica (muda so espaco, zero ou hifen).
+_DUPLICATE_DEFAULT_MESSAGE = "Proposta ja cadastrada durante o processo."
+
+
+def _duplicate_error(exc: Exception) -> tuple[str, str] | None:
+    """(codigo, mensagem pt-BR) se a falha e de numero duplicado, senao None. Na DUPLICATE a mensagem da API cita a proposta existente."""
     for current in _exception_chain(exc):
         code = str(getattr(current, "error_code", None) or getattr(current, "code", None) or "").upper()
         message = str(current).lower()
+        if code == "PROPOSAL_NUMBER_DUPLICATE":
+            return code, str(getattr(current, "user_message", None) or current).strip() or _DUPLICATE_DEFAULT_MESSAGE
         if code == "PROPOSAL_NUMBER_ALREADY_EXISTS":
-            return True
-        if "ja existe" in message and "proposta" in message:
-            return True
-        if "already exists" in message and "proposal" in message:
-            return True
-    return False
+            return code, _DUPLICATE_DEFAULT_MESSAGE
+        if ("ja existe" in message and "proposta" in message) or ("already exists" in message and "proposal" in message):
+            return "PROPOSAL_NUMBER_ALREADY_EXISTS", _DUPLICATE_DEFAULT_MESSAGE
+    return None
 
 
 def _failure_from_exception(

@@ -364,7 +364,8 @@ class OfficialProposalApiStorage:
         return next((row for row in rows if int(row.get("id") or 0) == int(proposal_id)), None)
 
     def warehouse_enter(self, numbers: list[str]) -> list[dict[str, Any]]:
-        """Entrada por numero. Um item por numero, na ordem enviada: `number`, `result`, `proposal_id`, `message`."""
+        """Entrada por numero. Um item por numero, na ordem enviada: `number` (digitado), `result`, `proposal_id`,
+        `proposal_number` (oficial), `message`, `suggestions` (so NAO_ENCONTRADA) e `matches` (so AMBIGUA)."""
         client, proposals, token = self._client()
         try:
             return list(proposals.enter_warehouse(token, list(numbers)).get("items") or [])
@@ -2076,6 +2077,9 @@ def user_message_for_api_error(exc: Exception) -> str:
             return "Não é possível desmarcar \"Precisa de inspeção\": já existe inspeção para o PD desta proposta."
         if exc.error_code == "PROPOSAL_NUMBER_ALREADY_EXISTS":
             return "Ja existe uma proposta com este numero no servidor."
+        if exc.error_code == "PROPOSAL_NUMBER_DUPLICATE":
+            # A API cita a proposta existente na mensagem (muda so espaco, zero a esquerda ou hifen).
+            return exc.user_message or "Ja existe uma proposta com este numero no servidor (muda so espaco, zero a esquerda ou hifen)."
         return exc.user_message
     if isinstance(exc, (ApiConnectionError, ApiTimeoutError)):
         return "Nao foi possivel salvar a proposta porque o servidor esta indisponivel. Os dados permanecem na tela para uma nova tentativa."

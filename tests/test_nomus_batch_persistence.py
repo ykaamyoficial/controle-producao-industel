@@ -89,6 +89,21 @@ class NomusBatchPersistenceTests(unittest.TestCase):
         self.assertEqual(result.results[2].status, NomusPersistenceStatus.SAVED)
         self.assertEqual([data["proposta"] for data, _metadata in storage.saved], ["CP05303"])
 
+    def test_number_duplicate_by_key_is_idempotent_and_keeps_the_message_that_names_the_existing_proposal(self):
+        from app.integrations.api.exceptions import ApiBusinessError
+
+        message = "O numero CP5302 e o mesmo da proposta CP05302 ja cadastrada. Use o numero existente."
+        storage = FakeOfficialStorage()
+        storage.failures["CP05302"] = ApiBusinessError("PROPOSAL_NUMBER_DUPLICATE", message, status_code=409)
+        service = ProposalImportPersistenceService(storage)
+
+        result = service.persist_batch([_prepared(5302)])
+
+        self.assertEqual(result.results[0].status, NomusPersistenceStatus.ALREADY_EXISTS)
+        self.assertEqual(result.results[0].error_code, "PROPOSAL_NUMBER_DUPLICATE")
+        self.assertIn("CP05302", result.results[0].error_message)
+        self.assertEqual(storage.saved, [])
+
     def test_cancellation_after_two_stops_only_not_started_proposals(self):
         storage = FakeOfficialStorage()
         service = ProposalImportPersistenceService(storage)

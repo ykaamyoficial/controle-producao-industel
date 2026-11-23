@@ -333,6 +333,8 @@ class ApiProposalStorageTests(unittest.TestCase):
         conflict = ApiBusinessError("PROPOSAL_VERSION_CONFLICT", "conflito", status_code=409)
         duplicate = ApiBusinessError("PROPOSAL_NUMBER_ALREADY_EXISTS", "duplicado", status_code=409)
         offline = ApiConnectionError("offline")
+        by_key = ApiBusinessError("PROPOSAL_NUMBER_DUPLICATE", "O numero CP5252 e o mesmo da proposta CP05252 ja cadastrada.", status_code=409)
+        self.assertIn("CP05252", user_message_for_api_error(by_key))
 
         self.assertIn("alterada por outro usuario", user_message_for_api_error(conflict))
         self.assertIn("Ja existe", user_message_for_api_error(duplicate))
