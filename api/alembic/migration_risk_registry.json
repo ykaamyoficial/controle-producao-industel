@@ -238,5 +238,10 @@
     "classification": "ADDITIVE",
     "summary": "Adiciona logistics_logs.stage_occurred_on (dia em que o andamento aconteceu) e logistics_events.occurred_on e note (data e observacao do andamento).",
     "justification": "Tres ADD COLUMN nullable, sem default nem backfill: o codigo antigo ignora as colunas e o novo cai para a data local de stage_since / created_at quando nulas. Nenhuma linha, tipo ou constraint existente e alterado. O downgrade so remove as colunas, perdendo apenas as datas e observacoes informadas pelo usuario."
+  },
+  "20261123_0048": {
+    "classification": "DATA_MIGRATION",
+    "summary": "Adiciona proposals.proposal_number_key (chave canonica do numero da proposta, ex.: CP 05252 e cp5252 viram CP5252), preenche as linhas existentes e cria o indice ix_proposals_proposal_number_key.",
+    "justification": "ADD COLUMN NOT NULL com server_default '' (constante, sem reescrever a tabela; codigo antigo que insira sem a coluna continua valido) mais um UPDATE de backfill, so nessa coluna nova, calculado em Python por copia da regra dentro da propria migration (nao importa codigo da app). Nenhuma outra coluna, linha ou constraint e alterada; o indice e NAO unico porque existem duplicatas reais (CP 05530/CP05530) que ficam como estao. Tabela com milhares de linhas: backfill rapido na mesma transacao. O downgrade remove indice e coluna, perdendo so a chave derivada, recalculavel a partir de proposal_number. Marcada DATA_MIGRATION por conter UPDATE; exige ciencia humana, sem risco de perda de dados."
   }
 }

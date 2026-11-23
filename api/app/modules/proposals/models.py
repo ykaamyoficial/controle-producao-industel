@@ -4,11 +4,12 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, String, Text, UniqueConstraint, event, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from api.app.database.base import Base
+from api.app.modules.proposals.number_key import canonical_proposal_key
 
 
 class Proposal(Base):
@@ -17,6 +18,8 @@ class Proposal(Base):
         UniqueConstraint("legacy_id", name="uq_proposals_legacy_id"),
         UniqueConstraint("proposal_number", name="uq_proposals_proposal_number"),
         Index("ix_proposals_proposal_number", "proposal_number"),
+        # Nao unico de proposito: ha duplicatas antigas (CP 05530 / CP05530); ver docs/plano-busca-inteligente-numero-proposta.md D2/D4.
+        Index("ix_proposals_proposal_number_key", "proposal_number_key"),
         Index("ix_proposals_customer_name", "customer_name"),
         Index("ix_proposals_project_name", "project_name"),
         Index("ix_proposals_current_area_status", "current_area", "current_status"),
@@ -31,6 +34,8 @@ class Proposal(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     proposal_number: Mapped[str] = mapped_column(String(80), nullable=False)
+    # Derivada de proposal_number pelo listener abaixo; nunca gravar a mao.
+    proposal_number_key: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
     customer_name: Mapped[str] = mapped_column(String(180), nullable=False)
     project_name: Mapped[str | None] = mapped_column(String(180), nullable=True)
     order_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -83,6 +88,13 @@ class Proposal(Base):
     galvanization_load_items: Mapped[list["GalvanizationLoadItem"]] = relationship(back_populates="proposal", lazy="selectin")
     expedition_items: Mapped[list["ExpeditionItem"]] = relationship(back_populates="proposal", lazy="selectin")
     fiscal_record: Mapped["FiscalRecord | None"] = relationship(back_populates="proposal", lazy="selectin", uselist=False)
+
+
+@event.listens_for(Proposal, "before_insert")
+@event.listens_for(Proposal, "before_update")
+def _keep_proposal_number_key(_mapper, _connection, target: Proposal) -> None:
+    # Ponto unico: toda escrita ORM de proposal_number (importacao, sync, parcial, manual) passa aqui.
+    target.proposal_number_key = canonical_proposal_key(target.proposal_number)
 
 
 class ProposalItem(Base):

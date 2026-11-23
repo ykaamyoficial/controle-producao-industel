@@ -20,9 +20,9 @@ class SchemaCompatibilityTests(unittest.TestCase):
     def test_database_ahead_with_only_additive_migrations_is_incompatible(self):
         # caso real da auditoria: 0039-0047 nao tem DESTRUCTIVE, mas a imagem
         # 0038 recusa ficar pronta sobre 0047.
-        result = evaluate_rollback_schema_compatibility(from_revision="20261014_0038", to_revision="20261109_0047")
+        result = evaluate_rollback_schema_compatibility(from_revision="20261014_0038", to_revision="20261123_0048")
         self.assertFalse(result.compatible)
-        self.assertIn("20261109_0047", result.reason)
+        self.assertIn("20261123_0048", result.reason)
         self.assertIn("dump pre-deploy", result.reason)
 
     def test_database_one_additive_migration_ahead_is_incompatible(self):
@@ -31,7 +31,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
         self.assertFalse(result.compatible)
 
     def test_database_behind_previous_release_is_incompatible(self):
-        result = evaluate_rollback_schema_compatibility(from_revision="20261109_0047", to_revision="20261014_0038")
+        result = evaluate_rollback_schema_compatibility(from_revision="20261123_0048", to_revision="20261014_0038")
         self.assertFalse(result.compatible)
         self.assertIn("dump pre-deploy", result.reason)
 
