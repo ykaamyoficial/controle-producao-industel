@@ -38,6 +38,15 @@ def canonical_proposal_key(text: str | None) -> str:
     return f"{prefix}{digits.lstrip('0') or '0'}{suffix}"[:KEY_MAX_LENGTH]
 
 
+def match_key(text: str | None) -> str:
+    """Chave de casamento/agrupamento de um numero digitado.
+
+    A canonica; sem digito ela e vazia (nao casa nada), entao cai no texto sem espacos e em
+    minusculas (numeros sem digito so existem em teste/dado antigo e continuam achaveis).
+    """
+    return canonical_proposal_key(text) or re.sub(r"\s+", "", text or "").lower()
+
+
 def _within_one_edit(a: str, b: str) -> bool:
     """Distancia <= 1: uma troca, um a mais/a menos, ou dois vizinhos trocados de lugar."""
     if a == b:

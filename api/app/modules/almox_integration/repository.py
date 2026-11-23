@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.modules.almox_integration.state import ESTADOS, LIBERADA, RETIRADA, almox_state
 from api.app.modules.proposals.domain import INITIAL_STATUS
 from api.app.modules.proposals.models import Proposal
+from api.app.modules.proposals.number_key import match_key
+from api.app.modules.proposals.number_lookup import number_match_clause, row_match_key
 
 LIMITE_RESULTADOS = 5000
 #: Resposta para um número pedido que a produção não conhece, ou que ainda não foi liberado.
@@ -50,22 +52,31 @@ async def listar_estados(
 
 
 async def _por_numeros(session: AsyncSession, numeros: list[str]) -> list[dict[str, Any]]:
-    pedidos = {numero.strip().lower(): numero for numero in numeros if numero.strip()}
+    """Estado por numero pedido, casando pela chave canonica (`CP 5252` == `cp05252`) e uma vez por chave.
+
+    Chave que casa com mais de uma proposta (duplicata antiga): vale a de texto identico ao pedido, se houver;
+    senao ``DESCONHECIDA`` (nunca escolhe a esmo). Quando achada, devolve o numero OFICIAL e ``numero_consultado``."""
+    pedidos: dict[str, str] = {}
+    for numero in numeros:
+        if numero.strip():
+            pedidos.setdefault(match_key(numero), numero)
     consulta = select(Proposal).where(
-        Proposal.active.is_(True),
-        Proposal.is_partial.is_(False),
-        func.lower(Proposal.proposal_number).in_(list(pedidos)),
-    )
-    encontradas = {
-        p.proposal_number.strip().lower(): p for p in (await session.scalars(consulta)).all()
-    }
+        Proposal.active.is_(True), Proposal.is_partial.is_(False), number_match_clause(pedidos.values()),
+    ).order_by(Proposal.id)
+    encontradas: dict[str, list[Proposal]] = {}
+    for p in (await session.scalars(consulta)).all():
+        encontradas.setdefault(row_match_key(p), []).append(p)
     itens: list[dict[str, Any]] = []
     for chave, pedido in pedidos.items():
-        proposta = encontradas.get(chave)
-        if proposta is None:
+        candidatas = encontradas.get(chave, [])
+        if len(candidatas) > 1:
+            candidatas = [p for p in candidatas if p.proposal_number.strip().lower() == pedido.strip().lower()]
+        if len(candidatas) != 1:
             itens.append(
                 {"numero_proposta_nomus": pedido, "estado": DESCONHECIDA, "atualizado_em": None}
             )
         else:
-            itens.append(_item(proposta, almox_state(proposta) or NAO_LIBERADA))
+            itens.append(
+                {**_item(candidatas[0], almox_state(candidatas[0]) or NAO_LIBERADA), "numero_consultado": pedido}
+            )
     return itens

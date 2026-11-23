@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
+from api.app.modules.proposals.number_key import match_key
+
 
 class ProposalItemSummary(BaseModel):
     id: int
@@ -348,13 +350,13 @@ class WarehouseEnterRequest(BaseModel):
     @field_validator("numbers")
     @classmethod
     def normalize_numbers(cls, value: list[str]) -> list[str]:
-        """Trim, sem vazios e sem repetidos (ignorando caixa), na ordem em que vieram."""
+        """Trim, sem vazios e sem repetidos pela chave canonica (`CP 5252` == `cp05252`), na ordem em que vieram."""
         seen: set[str] = set()
         result: list[str] = []
         for raw in value:
             number = raw.strip()
-            if number and number.lower() not in seen:
-                seen.add(number.lower())
+            if number and match_key(number) not in seen:
+                seen.add(match_key(number))
                 result.append(number)
         if not result:
             raise ValueError("Informe ao menos um numero de proposta.")
@@ -362,10 +364,13 @@ class WarehouseEnterRequest(BaseModel):
 
 
 class WarehouseEnterResult(BaseModel):
-    number: str
-    result: Literal["ENTROU", "JA_NA_ABA", "JA_ENTREGUE", "NAO_ENCONTRADA", "CANCELADA", "PROPOSTA_PARCIAL"]
+    number: str  # como o usuario digitou
+    result: Literal["ENTROU", "JA_NA_ABA", "JA_ENTREGUE", "NAO_ENCONTRADA", "CANCELADA", "PROPOSTA_PARCIAL", "SEM_ALMOXARIFADO", "AMBIGUA"]
     proposal_id: int | None = None
+    proposal_number: str | None = None  # numero oficial da proposta achada
     message: str
+    suggestions: list[str] = Field(default_factory=list)  # so em NAO_ENCONTRADA: numeros oficiais parecidos (max 5)
+    matches: list[str] = Field(default_factory=list)  # so em AMBIGUA: numeros oficiais que casam com a chave
 
 
 class WarehouseEnterResponse(BaseModel):

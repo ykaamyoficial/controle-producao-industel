@@ -29,6 +29,8 @@ from api.app.modules.proposals.admin_correction import (
 )
 from api.app.modules.proposals.compensation import Allocation, CompensationError, CompensationPlan, ItemSnapshot, RequestedItem, build_compensation_plan
 from api.app.modules.proposals.domain import ProductionStateMachine, ProposalStateMachine
+from api.app.modules.proposals.number_key import canonical_proposal_key, match_key, suggest_similar_keys
+from api.app.modules.proposals.number_lookup import ensure_number_not_duplicate, number_in_use, number_match_clause, row_match_key
 from api.app.modules.proposals.models import ExpeditionEvent, ExpeditionItem, FiscalEvent, FiscalInvoice, FiscalInvoiceItem, FiscalRecord, FiscalItem, GalvanizationLoad, GalvanizationLoadEvent, GalvanizationLoadItem, ProductionAllocationTransfer, Proposal, ProposalEvent, ProposalItem, ProposalRemanagement, ProposalRemanagementItem, RemanagementStageTransfer, SyncRun
 from api.app.modules.proposals import remanagement as remanagement_rules
 from api.app.modules.proposals.undo import ACTION_UNDONE, proposal_state_snapshot, undone_event_map
@@ -214,7 +216,8 @@ PRODUCTION_STARTABLE_STATUSES = ProductionStateMachine.STARTABLE_STATUSES
 PRODUCTION_COMPLETABLE_STATUSES = ProductionStateMachine.COMPLETABLE_STATUSES
 WAREHOUSE_STATUSES = {"AGUARDANDO_CONFIRMACAO", "EM_SEPARACAO", "SEPARADO", "SEM_PARAFUSOS", "ALMOXARIFADO_ENTREGUE", "ALMOXARIFADO_ENTREGUE_PARCIAL"}
 # Status que mantem a proposta na aba Almoxarifado (a entregue so fica enquanto a baixa estiver pendente).
-WAREHOUSE_VISIBLE_STATUSES = ("EM_SEPARACAO", "SEPARADO", "ALMOXARIFADO_ENTREGUE_PARCIAL", "SEM_PARAFUSOS")
+# SEM_PARAFUSOS ("Sem almoxarifado") fica de fora: o dado continua gravado, so some da aba (lista, itens e contador).
+WAREHOUSE_VISIBLE_STATUSES = ("EM_SEPARACAO", "SEPARADO", "ALMOXARIFADO_ENTREGUE_PARCIAL")
 # Status em que a baixa no estoque pode ser confirmada e conta no contador.
 WAREHOUSE_DEDUCTION_STATUSES = ("SEPARADO", "ALMOXARIFADO_ENTREGUE_PARCIAL", "ALMOXARIFADO_ENTREGUE")
 WAREHOUSE_NEXT_STATUSES = {
@@ -647,35 +650,65 @@ _WAREHOUSE_ENTER_MESSAGES = {
     "NAO_ENCONTRADA": "Proposta nao encontrada.",
     "CANCELADA": "Proposta cancelada.",
     "PROPOSTA_PARCIAL": "Numero de proposta parcial: use o numero da proposta mae.",
+    "SEM_ALMOXARIFADO": "Marcada como sem almoxarifado.",
+    "AMBIGUA": "Mais de uma proposta tem esse numero: nada entrou. Corrija a duplicata.",
 }
+_MAX_SUGGESTIONS = 5
+
+
+async def _warehouse_suggestions(session: AsyncSession, missing: list[str]) -> dict[str, list[str]]:
+    """"Voce quis dizer...?" (D3/D6): numeros oficiais de chave parecida para cada numero nao encontrado."""
+    wanted = {number: canonical_proposal_key(number) for number in missing}
+    if not any(wanted.values()):
+        return {}
+    # shortcut: le todas as chaves de proposta-mae ativas (alguns milhares); filtrar no SQL se passar de dezenas de milhares.
+    rows = (await session.execute(
+        select(Proposal.proposal_number_key, Proposal.proposal_number).where(Proposal.active.is_(True), Proposal.parent_proposal_id.is_(None), Proposal.proposal_number_key != "")
+    )).all()
+    numbers_by_key: dict[str, list[str]] = {}
+    for key, number in rows:
+        numbers_by_key.setdefault(key, []).append(number)
+    return {
+        number: [official for key in suggest_similar_keys(key, numbers_by_key, _MAX_SUGGESTIONS) for official in sorted(numbers_by_key[key])][:_MAX_SUGGESTIONS]
+        for number, key in wanted.items() if key
+    }
 
 
 async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEnterRequest, actor: User, *, request_id: str | None) -> WarehouseEnterResponse:
     """Coloca no Almoxarifado (EM_SEPARACAO) as propostas digitadas. Resultado independente por numero.
 
-    As linhas sao travadas (FOR UPDATE, por id) e o status e lido ja travado: so entra quem esta
-    sem status ou aguardando confirmacao, entao nunca regride um status mais avancado."""
-    keys = {number.lower() for number in payload.numbers}
+    O numero casa pela chave canonica (`CP 5252` == `cp05252` == `5252`). Chave com mais de uma
+    proposta ativa (duplicata antiga) e AMBIGUA: nada entra. As linhas sao travadas (FOR UPDATE, por id)
+    e o status e lido ja travado: so entra quem esta sem status ou aguardando confirmacao, entao nunca
+    regride um status mais avancado."""
     rows = (
         await session.execute(
             select(Proposal)
             .options(lazyload("*"))
-            .where(Proposal.active.is_(True), func.lower(Proposal.proposal_number).in_(keys))
+            .where(Proposal.active.is_(True), number_match_clause(payload.numbers))
             .order_by(Proposal.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
     ).scalars().all()
-    by_key = {row.proposal_number.lower(): row for row in rows}
+    by_key: dict[str, list[Proposal]] = {}
+    for row in rows:
+        by_key.setdefault(row_match_key(row), []).append(row)
+    suggestions = await _warehouse_suggestions(session, [number for number in payload.numbers if match_key(number) not in by_key])
     results: list[WarehouseEnterResult] = []
     for number in payload.numbers:
-        proposal = by_key.get(number.lower())
-        if proposal is None:
+        matches = by_key.get(match_key(number), [])
+        proposal = matches[0] if len(matches) == 1 else None
+        if not matches:
             outcome = "NAO_ENCONTRADA"
+        elif proposal is None:
+            outcome = "AMBIGUA"
         elif _proposal_is_cancelled(proposal):
             outcome = "CANCELADA"
         elif proposal.parent_proposal_id is not None:
             outcome = "PROPOSTA_PARCIAL"
+        elif proposal.warehouse_status == "SEM_PARAFUSOS":
+            outcome = "SEM_ALMOXARIFADO"
         elif proposal.warehouse_status == "ALMOXARIFADO_ENTREGUE":
             outcome = "JA_ENTREGUE"
         elif proposal.warehouse_status not in (None, "AGUARDANDO_CONFIRMACAO"):
@@ -697,7 +730,15 @@ async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEn
                 to_status="EM_SEPARACAO",
                 metadata={"source": "entrada_por_numero", "version": proposal.version, "previous_warehouse_status": previous_warehouse_status},
             )
-        results.append(WarehouseEnterResult(number=number, result=outcome, proposal_id=int(proposal.id) if proposal is not None else None, message=_WAREHOUSE_ENTER_MESSAGES[outcome]))
+        results.append(WarehouseEnterResult(
+            number=number,
+            result=outcome,
+            proposal_id=int(proposal.id) if proposal is not None else None,
+            proposal_number=proposal.proposal_number if proposal is not None else None,
+            message=_WAREHOUSE_ENTER_MESSAGES[outcome],
+            suggestions=suggestions.get(number, []) if outcome == "NAO_ENCONTRADA" else [],
+            matches=[row.proposal_number for row in matches] if outcome == "AMBIGUA" else [],
+        ))
     await session.commit()
     return WarehouseEnterResponse(items=results)
 
@@ -4996,6 +5037,7 @@ def proposal_detail(row: Proposal) -> ProposalDetail:
 
 
 async def create_proposal(session: AsyncSession, payload: ProposalCreate, actor: User, *, request_id: str | None) -> ProposalDetail:
+    await ensure_number_not_duplicate(session, payload.proposal_number)
     current_area, current_status = ProposalStateMachine.initial_state()
     warehouse_status = _normalize_warehouse_status(payload.warehouse_status)
     proposal = Proposal(
@@ -5644,12 +5686,11 @@ async def complete_production_items(session: AsyncSession, proposal_id: int, pay
             .where(Proposal.parent_proposal_id == proposal.id)
         )).scalar_one() or 0) + 1
         for destination, child_items in destination_groups.items():
-            # O numero parcial e derivado da mae, mas a unicidade e global.
+            # O numero parcial e derivado da mae, mas a unicidade e global e pela chave
+            # canonica (`CP05252-1` ocupa o lugar de `CP 5252-1`).
             # O loop tambem cobre importacoes antigas e concorrencia logica
             # dentro do mesmo request.
-            while await session.scalar(
-                select(Proposal.id).where(Proposal.proposal_number == f"{proposal.proposal_number}-{next_partial}")
-            ) is not None:
+            while await number_in_use(session, f"{proposal.proposal_number}-{next_partial}"):
                 next_partial += 1
             child = Proposal(
                 legacy_id=None,
@@ -7704,6 +7745,8 @@ async def _simulate(session: AsyncSession, batch: ProposalSyncBatch) -> SyncSumm
 async def _upsert_proposal(session: AsyncSession, payload: ProposalSyncPayload, summary: SyncSummary) -> None:
     existing = (await session.execute(select(Proposal).options(selectinload(Proposal.items)).where(Proposal.legacy_id == payload.legacy_id))).scalars().first()
     if existing is None:
+        if not await _sync_number_allowed(session, payload, summary, exclude_id=None):
+            return
         proposal = Proposal()
         session.add(proposal)
         summary.created += 1
@@ -7716,6 +7759,8 @@ async def _upsert_proposal(session: AsyncSession, payload: ProposalSyncPayload, 
             return
         if proposal.source_hash == payload.source_hash and _items_unchanged(proposal, payload):
             summary.unchanged += 1
+            return
+        if proposal.proposal_number != payload.proposal_number and not await _sync_number_allowed(session, payload, summary, exclude_id=proposal.id):
             return
         summary.updated += 1
     _apply_proposal(proposal, payload)
@@ -7733,6 +7778,18 @@ async def _upsert_proposal(session: AsyncSession, payload: ProposalSyncPayload, 
             summary.item_updated += 1
         _apply_item(item, item_payload)
         item.proposal_id = proposal.id
+
+
+async def _sync_number_allowed(session: AsyncSession, payload: ProposalSyncPayload, summary: SyncSummary, *, exclude_id: int | None) -> bool:
+    """D5 no sync: proposta nova, ou renomeada, cuja chave ja e de outra proposta e rejeitada (o lote segue).
+    Proposta que ja existe com o mesmo numero nao passa por aqui: duplicata antiga reenviada nao quebra."""
+    try:
+        await ensure_number_not_duplicate(session, payload.proposal_number, exclude_id=exclude_id)
+    except ApiError as exc:
+        summary.rejected += 1
+        summary.errors.append(f"proposta legacy_id {payload.legacy_id}: {exc.message}")
+        return False
+    return True
 
 
 def _items_unchanged(proposal: Proposal, payload: ProposalSyncPayload) -> bool:

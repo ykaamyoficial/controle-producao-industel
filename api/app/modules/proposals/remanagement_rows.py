@@ -35,6 +35,7 @@ from api.app.modules.proposals.item_lots import (
 from api.app.modules.proposals.models import (
     GalvanizationLoad, GalvanizationLoadItem, Proposal, ProposalItem, ProposalRemanagement, ProposalRemanagementItem,
 )
+from api.app.modules.proposals.number_lookup import number_in_use
 from api.app.modules.proposals.remanagement import quantity
 from api.app.modules.proposals.stage_ledger import ItemStages, compute_item_stages, find_anomalies, load_item_facts
 from api.app.modules.proposals.stage_swap import (
@@ -357,7 +358,7 @@ async def _create_child(ctx: RowsContext, mother: Proposal) -> Proposal:
     next_partial = int((await session.execute(
         select(func.coalesce(func.max(Proposal.partial_number), 0)).where(Proposal.parent_proposal_id == mother.id)
     )).scalar_one() or 0) + 1
-    while await session.scalar(select(Proposal.id).where(Proposal.proposal_number == f"{mother.proposal_number}-{next_partial}")) is not None:
+    while await number_in_use(session, f"{mother.proposal_number}-{next_partial}"):
         next_partial += 1
     child = Proposal(
         legacy_id=None, proposal_number=f"{mother.proposal_number}-{next_partial}", customer_name=mother.customer_name,
