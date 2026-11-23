@@ -39,6 +39,9 @@ from app.services.nomus_proposal_locator import (
     NomusProposalEnvelopeError,
     NomusProposalLocateResult,
     NomusProposalLocator,
+    _identifiers_match,
+    _record_matches_identifier,
+    normalize_requested_identifier,
 )
 from app.services.proposal_import.confidence import calculate_overall_confidence
 from app.services.proposal_import.normalizers import (
@@ -518,14 +521,6 @@ class NomusApiImporter:
         return replace(order, items=enriched)
 
 
-@dataclass(frozen=True)
-class _NormalizedIdentifier:
-    prefix: str | None
-    number: str | None
-    compact: str
-    safe_log: str
-
-
 def parse_order_payload(payload: dict[str, Any]) -> NomusApiOrder:
     if not isinstance(payload, dict):
         raise NomusApiInvalidResponseError("Resposta Nomus incompativel: pedido deve ser um objeto JSON.")
@@ -711,19 +706,6 @@ def build_standard_result(order: NomusApiOrder, *, endpoint: str, search_pages: 
     )
 
 
-def normalize_requested_identifier(value: str) -> _NormalizedIdentifier:
-    text = normalize_identifier(value) or ""
-    compact = re.sub(r"[\s._/-]+", "", text)
-    match = re.match(r"^([A-Z]+)0*([0-9]+)$", compact)
-    if match:
-        prefix, number = match.groups()
-        safe = f"{prefix}{number.zfill(5)}"
-        return _NormalizedIdentifier(prefix, str(int(number)), compact, safe)
-    if compact.isdigit():
-        return _NormalizedIdentifier(None, str(int(compact)), compact, f"ID:{int(compact)}")
-    return _NormalizedIdentifier(None, None, compact, compact[:24])
-
-
 def _identifier_matches_any(requested: str, order: NomusApiOrder) -> bool:
     if requested.isdigit() and order.raw_id and str(order.raw_id).strip() == requested.strip():
         return True
@@ -732,33 +714,6 @@ def _identifier_matches_any(requested: str, order: NomusApiOrder) -> bool:
         for candidate in (order.codigo_pedido, order.id_externo, order.raw_id)
         if candidate
     )
-
-
-def _record_matches_identifier(requested: str, record: dict[str, Any]) -> bool:
-    candidates = (
-        record.get("codigoPedido"),
-        record.get("proposta"),
-        record.get("codigoProposta"),
-        record.get("numeroProposta"),
-        record.get("idExterno"),
-        record.get("numeroPedido"),
-        record.get("pedido"),
-        record.get("proposta"),
-        record.get("id"),
-    )
-    return any(_identifiers_match(requested, candidate) for candidate in candidates if candidate is not None)
-
-
-def _identifiers_match(left: Any, right: Any) -> bool:
-    a = normalize_requested_identifier(str(left))
-    b = normalize_requested_identifier(str(right))
-    if a.prefix and b.prefix:
-        return a.prefix == b.prefix and a.number == b.number
-    if a.prefix and not b.prefix:
-        return False
-    if a.number is not None and b.number is not None:
-        return a.number == b.number
-    return a.compact == b.compact
 
 
 def _coerce_order_payload(payload: Any) -> dict[str, Any]:

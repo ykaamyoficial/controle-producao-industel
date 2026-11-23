@@ -28,6 +28,16 @@ class NomusProposalLocatorTests(unittest.TestCase):
         self.assertEqual(normalize_requested_identifier("5250").number, "5250")
         self.assertEqual(normalize_requested_identifier("CP 05250").safe_log, "CP05250")
 
+    def test_normalization_follows_the_api_key_rule_and_keeps_partial_suffix(self):
+        for text in ("CP-5250", "cp 05250", "CP/05250", "CP_05.250", "CP - 5250"):
+            with self.subTest(text=text):
+                self.assertEqual(normalize_requested_identifier(text).number, "5250")
+                self.assertEqual(normalize_requested_identifier(text).prefix, "CP")
+        # Parcial nao vira o numero 52771: o hifen do sufixo fica e nada casa com a mae nem com outra proposta.
+        partial = normalize_requested_identifier("CP05277-1")
+        self.assertIsNone(partial.number)
+        self.assertEqual(partial.compact, "CP05277-1")
+
     def test_estimates_page_from_latest_reference_and_page_size(self):
         locator = NomusProposalLocator(FakeNomusClient({}), page_size=50)
 

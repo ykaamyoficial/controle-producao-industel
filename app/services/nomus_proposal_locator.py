@@ -25,6 +25,9 @@ class NomusProposalEnvelopeError(RuntimeError):
     """Raised when a page payload cannot be interpreted as a list of proposals/pedidos."""
 
 
+_PREFIX_HYPHEN = re.compile(r"^([A-Z]*)-+(?=[0-9])")
+
+
 @dataclass(frozen=True)
 class _NormalizedIdentifier:
     prefix: str | None
@@ -34,8 +37,10 @@ class _NormalizedIdentifier:
 
 
 def normalize_requested_identifier(value: str) -> _NormalizedIdentifier:
+    # Mesma regra da chave da API (number_key.py): espaco . _ / \ nao contam e o hifen so some entre o prefixo e os
+    # digitos. Hifen de parcial (`CP05277-1`) fica: antes virava `CP052771`, que casava com a proposta 52771.
     text = re.sub(r"\s+", " ", str(value or "")).strip().upper()
-    compact = re.sub(r"[\s._/-]+", "", text)
+    compact = _PREFIX_HYPHEN.sub(r"\1", re.sub(r"[\s._/\\]+", "", text))
     match = re.match(r"^([A-Z]+)0*([0-9]+)$", compact)
     if match:
         prefix, number = match.groups()
