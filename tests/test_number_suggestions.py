@@ -103,6 +103,34 @@ class NumberSuggestionsBarTests(_Qt):
         self.assertTrue(bar.isHidden())
         self.assertEqual(bar.buttons, [])
 
+    def test_same_text_does_not_clear_nor_ask_again(self):
+        empty, bar = self._empty()
+        service = Suggesting()
+        empty.suggest_numbers(empty, service, "CP 5259", self.picked.append)
+        bar._timer.stop()
+        bar._fire()
+        first_buttons = list(bar.buttons)
+        empty.suggest_numbers(empty, service, " CP 5259 ", self.picked.append)  # refresh da lista, mesmo texto
+        self.assertEqual(bar.buttons, first_buttons)  # nao apagou (nao pisca)
+        self.assertFalse(bar.isHidden())
+        self.assertFalse(bar._timer.isActive())  # nada agendado: nenhum GET repetido
+        self.assertEqual(service.asked, ["CP 5259"])
+        empty.suggest_numbers(empty, service, "CP 5260", self.picked.append)  # texto mudou: limpa e pede de novo
+        self.assertEqual(bar.buttons, [])
+        bar._timer.stop()
+        bar._fire()
+        self.assertEqual(service.asked, ["CP 5259", "CP 5260"])
+
+    def test_same_text_asks_again_after_a_failure(self):
+        empty, bar = self._empty()
+        service = Suggesting(error=RuntimeError("fora do ar"))
+        empty.suggest_numbers(empty, service, "CP 5259", self.picked.append)
+        bar._timer.stop()
+        bar._fire()
+        self.assertEqual(service.asked, ["CP 5259"])
+        empty.suggest_numbers(empty, service, "CP 5259", self.picked.append)
+        self.assertTrue(bar._timer.isActive())  # tentativa nova
+
     def test_stale_answer_is_discarded_and_at_most_five_are_shown(self):
         empty, bar = self._empty()
         empty.suggest_numbers(empty, Suggesting(numbers=[f"CP 0{n}" for n in range(5260, 5268)]), "CP 5259", self.picked.append)

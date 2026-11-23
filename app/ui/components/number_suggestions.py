@@ -25,6 +25,7 @@ class NumberSuggestionsBar(QWidget):
         self.setObjectName("NumberSuggestions")
         self.buttons: list[ModernButton] = []
         self._token = 0
+        self._asked: tuple[str, object] | None = None  # (texto, servico) ja pedido: o mesmo pedido nao pisca nem repete o GET
         self._pending: tuple[QWidget, object, str, Callable[[str], None]] | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -46,12 +47,16 @@ class NumberSuggestionsBar(QWidget):
 
     def request(self, owner: QWidget, service, text: str, on_pick: Callable[[str], None]) -> None:
         """Pede sugestões para `text` (com pausa de digitação). Texto sem 3 dígitos ou serviço sem o método só limpa."""
+        text = (text or "").strip()
+        if self._asked is not None and self._asked[0] == text and self._asked[1] is service:
+            return
         self.set_suggestions([], on_pick)
         self._pending = None
-        text = (text or "").strip()
+        self._asked = None
         if sum(character.isdigit() for character in text) < 3 or not callable(getattr(service, "number_suggestions", None)):
             self._timer.stop()
             return
+        self._asked = (text, service)
         self._pending = (owner, service, text, on_pick)
         self._timer.start()
 
@@ -64,7 +69,7 @@ class NumberSuggestionsBar(QWidget):
             owner,
             lambda: service.number_suggestions(text),
             lambda numbers: self._arrived(token, numbers, on_pick),
-            lambda _exc: None,
+            lambda _exc: setattr(self, "_asked", None),  # falhou: o proximo pedido do mesmo texto tenta de novo
             operation_name="number_suggestions",
         )
 
