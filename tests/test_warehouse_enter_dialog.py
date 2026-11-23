@@ -48,6 +48,11 @@ class ParserTests(unittest.TestCase):
     def test_non_breaking_space_separates_and_is_never_part_of_the_number(self):
         self.assertEqual(parse_proposal_numbers("CP1 CP2  CP3​"), ["CP1", "CP2", "CP3"])
 
+    def test_dedupes_by_canonical_key_keeping_the_first_typed_form(self):
+        self.assertEqual(parse_proposal_numbers("CP5252 cp05252 CP-5252 5252 CP5253"), ["CP5252", "CP5253"])
+        # Parcial e outra chave: nao some junto com a proposta mae.
+        self.assertEqual(parse_proposal_numbers("CP05277 CP05277-1 cp5277-1"), ["CP05277", "CP05277-1"])
+
     def test_quote_after_dedup_still_matches_the_clean_form(self):
         self.assertEqual(parse_proposal_numbers('CP1 "CP1" CP1.'), ["CP1"])
 
@@ -123,8 +128,69 @@ class DialogTests(QtCase):
         self.assertFalse(dialog.changed)
 
     def test_every_api_result_has_a_badge(self):
-        for result in ("ENTROU", "JA_NA_ABA", "JA_ENTREGUE", "NAO_ENCONTRADA", "CANCELADA", "PROPOSTA_PARCIAL"):
+        for result in ("ENTROU", "JA_NA_ABA", "JA_ENTREGUE", "NAO_ENCONTRADA", "CANCELADA", "PROPOSTA_PARCIAL", "SEM_ALMOXARIFADO", "AMBIGUA"):
             self.assertIn(result, dialog_module.RESULT_BADGES)
+
+    def test_ambiguous_lists_the_matching_proposals_and_sem_almoxarifado_says_nothing_changed(self):
+        service = FakeService(results=[
+            {**_result("CP5252", "AMBIGUA", "Mais de uma proposta tem esse numero: nada entrou.", None), "matches": ["CP05252", "CP 5252"]},
+            _result("CP7", "SEM_ALMOXARIFADO", "Marcada como sem almoxarifado."),
+        ])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("CP5252 CP7")
+        dialog.submit()
+        table = dialog.results_table
+        badges = [table.cellWidget(row, 1).findChild(dialog_module.QLabel).text() for row in range(2)]
+        self.assertEqual(badges, ["Ambígua", "Sem almoxarifado"])
+        self.assertIn("CP05252, CP 5252", table.item(0, 2).text())
+        self.assertIn("Marcada como sem almoxarifado", table.item(1, 2).text())
+        self.assertIn("Action Center", table.item(1, 2).text())
+        self.assertFalse(dialog.changed)
+        self.assertTrue(dialog.suggestions_box.isHidden())
+
+    def test_detail_mentions_the_official_number_when_it_differs_from_what_was_typed(self):
+        service = FakeService(results=[{**_result("cp5252"), "proposal_number": "CP05252"}, {**_result("CP9"), "proposal_number": "CP9"}])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("cp5252 CP9")
+        dialog.submit()
+        self.assertIn("Proposta CP05252", dialog.results_table.item(0, 2).text())
+        self.assertEqual(dialog.results_table.item(1, 2).text(), "ok")
+
+    def test_suggestion_buttons_never_enter_on_their_own(self):
+        service = FakeService(results=[{**_result("CP5253", "NAO_ENCONTRADA", "Proposta nao encontrada.", None), "suggestions": ["CP05252", "CP05254"]}])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("CP5253")
+        dialog.submit()
+        self.assertEqual(service.calls, [["CP5253"]])
+        self.assertFalse(dialog.suggestions_box.isHidden())
+        self.assertEqual([b.text() for b in dialog.suggestion_buttons], ["CP05252", "CP05254"])
+        self.assertEqual({b.variant() for b in dialog.suggestion_buttons}, {"secondary"})
+        self.assertFalse(dialog.changed)
+
+    def test_clicking_a_suggestion_enters_that_number_and_replaces_the_row(self):
+        service = FakeService(results=[{**_result("CP5253", "NAO_ENCONTRADA", "Proposta nao encontrada.", None), "suggestions": ["CP05252"]}])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("CP5253")
+        dialog.submit()
+        service.results = [{**_result("CP05252", "ENTROU", "Entrou no Almoxarifado em separacao.", 8), "proposal_number": "CP05252"}]
+        dialog.suggestion_buttons[0].click()
+        self.assertEqual(service.calls, [["CP5253"], ["CP05252"]])
+        self.assertTrue(dialog.changed)
+        self.assertEqual(dialog.results_table.rowCount(), 1)
+        self.assertEqual(dialog.results_table.item(0, 0).text(), "CP05252")
+        self.assertTrue(dialog.suggestions_box.isHidden())
+        self.assertIn("1 proposta entrou", dialog.summary_label.text())
+
+    def test_suggestion_error_is_shown_inline_and_keeps_the_buttons(self):
+        service = FakeService(results=[{**_result("CP5253", "NAO_ENCONTRADA", "Proposta nao encontrada.", None), "suggestions": ["CP05252"]}])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("CP5253")
+        dialog.submit()
+        service.error = ApiBusinessError("VALIDATION_ERROR", "Falhou", status_code=422)
+        dialog.suggestion_buttons[0].click()
+        self.assertFalse(dialog.notice_label.isHidden())
+        self.assertTrue(dialog.suggestion_buttons[0].isEnabled())
+        self.assertFalse(dialog.changed)
 
     def test_add_stays_off_until_the_text_changes(self):
         dialog, _service = self._dialog()

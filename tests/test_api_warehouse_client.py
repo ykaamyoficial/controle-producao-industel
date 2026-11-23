@@ -171,7 +171,7 @@ class WarehouseServiceTests(unittest.TestCase):
         self.assertNotIn("NAO_DEFINIDO", options)
         self.assertNotIn("AGUARDANDO_CONFIRMACAO", options)
         self.assertIn("EM_SEPARACAO", options)
-        self.assertIn("SEM_PARAFUSOS", options)
+        self.assertNotIn("SEM_PARAFUSOS", options)  # D7: saiu da aba; a acao EM_SEPARACAO -> SEM_PARAFUSOS continua abaixo
 
     def test_em_separacao_can_go_to_sem_parafusos_but_separado_cannot(self):
         service = self._service()
