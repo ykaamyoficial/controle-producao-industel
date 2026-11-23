@@ -76,7 +76,7 @@ class ProposalNumberKeyParityTests(unittest.TestCase):
         # Entradas inteiras que parecem numero viram chave; texto livre nao.
         for typed, expected in (
             ("CP 5252", "CP5252"), ("cp5252", "CP5252"), ("5252", "CP5252"), ("CP\\05252", "CP5252"),
-            ("CP/05252", "CP5252"), ("CP 05530-1", "CP5530-1"), ("acme 5252", ""), ("lote 3", ""), ("CP 5252 obra", ""), ("", ""), (None, ""),
+            ("CP/05252", "CP5252"), ("CP 05530-1", "CP5530-1"), ("CP05277-P1", "CP5277-P1"), ("CP 05493 - 1", "CP5493-1"), ("acme", ""), ("lote 3 b", ""), ("CP 5252 obra", ""), ("", ""), (None, ""),
         ):
             with self.subTest(typed=typed):
                 self.assertEqual(typed_number_key(typed), expected)
