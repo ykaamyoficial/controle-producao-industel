@@ -192,6 +192,55 @@ class DialogTests(QtCase):
         self.assertTrue(dialog.suggestion_buttons[0].isEnabled())
         self.assertFalse(dialog.changed)
 
+    def _dialog_with_suggestion(self):
+        service = FakeService(results=[{**_result("CP5253", "NAO_ENCONTRADA", "Proposta nao encontrada.", None), "suggestions": ["CP05252"]}])
+        dialog, _ = self._dialog(service)
+        dialog.numbers_edit.setPlainText("CP5253")
+        dialog.submit()
+        return dialog, service
+
+    def test_suggestion_success_keeps_field_enabled_and_add_off_until_text_changes(self):
+        dialog, service = self._dialog_with_suggestion()
+        service.results = [_result("CP05252")]
+        dialog.suggestion_buttons[0].click()
+        self.assertTrue(dialog.numbers_edit.isEnabled())
+        self.assertTrue(dialog.close_button.isEnabled())
+        self.assertFalse(dialog.add_button.isEnabled())
+        dialog.numbers_edit.setPlainText("CP9")
+        self.assertTrue(dialog.add_button.isEnabled())
+
+    def test_suggestion_error_unlocks_field_close_and_add_stays_as_before(self):
+        dialog, service = self._dialog_with_suggestion()
+        service.error = ApiBusinessError("VALIDATION_ERROR", "Falhou", status_code=422)
+        dialog.numbers_edit.setPlainText("CP5253 CP7")  # texto novo depois do envio: Adicionar ligado
+        self.assertTrue(dialog.add_button.isEnabled())
+        dialog.suggestion_buttons[0].click()
+        self.assertTrue(dialog.numbers_edit.isEnabled())
+        self.assertTrue(dialog.close_button.isEnabled())
+        self.assertTrue(dialog.add_button.isEnabled())
+
+    def test_field_add_and_close_are_locked_while_the_suggestion_runs(self):
+        dialog, service = self._dialog_with_suggestion()
+        seen = {}
+
+        def probe(numbers):
+            seen.update(field=dialog.numbers_edit.isEnabled(), add=dialog.add_button.isEnabled(), close=dialog.close_button.isEnabled())
+            return [_result(numbers[0])]
+
+        service.warehouse_enter = probe
+        dialog.suggestion_buttons[0].click()
+        self.assertEqual(seen, {"field": False, "add": False, "close": False})
+
+    def test_reject_is_ignored_while_running_and_works_after(self):
+        dialog, _ = self._dialog()
+        dialog.show()
+        dialog._running = True
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        dialog._running = False
+        dialog.reject()
+        self.assertFalse(dialog.isVisible())
+
     def test_add_stays_off_until_the_text_changes(self):
         dialog, _service = self._dialog()
         dialog.numbers_edit.setPlainText("CP1")

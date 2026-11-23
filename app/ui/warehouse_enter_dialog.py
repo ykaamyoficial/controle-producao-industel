@@ -91,6 +91,7 @@ class WarehouseEnterDialog(QDialog):
         self.results: list[dict] = []
         self.suggestion_buttons: list[ModernButton] = []
         self._running = False
+        self._add_enabled_before = True
         self._thread = None
         self.setWindowTitle("Adicionar propostas ao Almoxarifado")
         style_dialog_from_parent(self, parent)
@@ -177,6 +178,13 @@ class WarehouseEnterDialog(QDialog):
         set_validation_state(self.numbers_edit, "error" if too_many else "")
         self.add_button.setEnabled(0 < count <= MAX_NUMBERS and not self._running)
         self.numbers_edit.setEnabled(not self._running)
+        # Fechar durante a chamada faria `changed` ser lido antes do fim (a pagina nao recarregaria a lista).
+        self.close_button.setEnabled(not self._running)
+
+    def reject(self):
+        if self._running:
+            return
+        super().reject()
 
     def _show_notice(self, text: str, kind: str):
         set_notice_kind(self.notice_label, kind)
@@ -211,6 +219,7 @@ class WarehouseEnterDialog(QDialog):
         # Os numeros ja foram processados: o botao so volta com texto novo (repetir seria inofensivo, mas confunde).
         self.numbers_edit.setEnabled(True)
         self.add_button.setEnabled(False)
+        self.close_button.setEnabled(True)
 
     def _on_error(self, exc):
         self._running = False
@@ -283,9 +292,12 @@ class WarehouseEnterDialog(QDialog):
     def enter_suggestion(self, index: int, number: str):
         """Entra com o número sugerido (clique explícito do usuário) e troca a linha NAO_ENCONTRADA pelo resultado."""
         if self._running or not (0 <= index < len(self.results)):
+            self._update_state()
             return
+        self._add_enabled_before = self.add_button.isEnabled()
         self._running = True
         self._clear_notice()
+        self._update_state()
         for button in self.suggestion_buttons:
             button.setEnabled(False)
         self._thread = start_worker(
@@ -295,8 +307,15 @@ class WarehouseEnterDialog(QDialog):
             self._on_suggestion_error,
         )
 
-    def _on_suggestion_success(self, index: int, results):
+    def _finish_suggestion(self):
+        """Volta campo e Fechar; o Adicionar volta ao estado que tinha antes da chamada."""
         self._running = False
+        self._update_state()
+        if not self._add_enabled_before:
+            self.add_button.setEnabled(False)
+
+    def _on_suggestion_success(self, index: int, results):
+        self._finish_suggestion()
         new_results = list(results or [])
         if new_results:
             self.results[index:index + 1] = new_results
@@ -305,7 +324,7 @@ class WarehouseEnterDialog(QDialog):
         self._show_results(self.results)
 
     def _on_suggestion_error(self, exc):
-        self._running = False
+        self._finish_suggestion()
         log.warning("Falha ao adicionar a proposta sugerida ao Almoxarifado: %s", exc)
         self._show_notice(str(exc) or "Não foi possível adicionar a proposta sugerida. Tente novamente.", "danger")
         for button in self.suggestion_buttons:
