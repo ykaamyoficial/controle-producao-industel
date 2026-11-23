@@ -192,6 +192,9 @@ class ProposalNumberSearchTests(WarehouseApiTestCase):
         self.assertEqual(self.client.get(f"{API}/proposals/number-suggestions", params={"q": "5259"}, headers=sem_permissao).status_code, 403)
         leitor = self._seed_user("leitor", ["proposals.view"])
         self.assertEqual(self.client.get(f"{API}/proposals/number-suggestions", params={"q": "5259"}, headers=leitor).status_code, 200)
+        for permission in ("inspection.view", "logistics.view"):
+            usuario = self._seed_user(permission.replace(".", "_"), [permission])
+            self.assertEqual(self.client.get(f"{API}/proposals/number-suggestions", params={"q": "5259"}, headers=usuario).status_code, 200, permission)
         self.assertEqual(self.client.get(f"{API}/proposals/number-suggestions", headers=self.headers).status_code, 422)
 
 

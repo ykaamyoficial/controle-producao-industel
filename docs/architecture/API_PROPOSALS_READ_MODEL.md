@@ -157,7 +157,7 @@ Pela chave, a proposta casa se a chave e igual a digitada OU e parcial dela (`CP
 
 Sugestao "Voce quis dizer...?" para o Desktop chamar quando uma busca voltar vazia.
 
-- Permissao: qualquer uma entre `proposals.view`, `production.view`, `expedition.view`, `fiscal.view`, `galvanization.view`. Sem token: 401; sem permissao: 403; sem `q`: 422 (`q` ate 80 caracteres).
+- Permissao: qualquer uma entre `proposals.view`, `production.view`, `expedition.view`, `fiscal.view`, `galvanization.view`, `inspection.view`, `logistics.view`. Sem token: 401; sem permissao: 403; sem `q`: 422 (`q` ate 80 caracteres).
 - Base: chaves das propostas-mae ativas. Ate 5 itens, mais proximo numericamente primeiro (`suggest_similar_keys`: mesmo prefixo e sufixo de parcial, digitos a ate 1 edicao).
 - Lista vazia quando alguma proposta ativa ja tem a chave digitada (a busca exata acharia), quando `q` tem menos de 3 digitos ou nao tem digito, ou nao ha parecido.
 

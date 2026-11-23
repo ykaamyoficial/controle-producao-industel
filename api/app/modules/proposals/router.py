@@ -18,6 +18,8 @@ from api.app.modules.auth.permissions import (
     FISCAL_VIEW,
     GALVANIZATION_UPDATE,
     GALVANIZATION_VIEW,
+    INSPECTION_VIEW,
+    LOGISTICS_VIEW,
     PROPOSAL_ITEMS_CREATE,
     PROPOSAL_ITEMS_DELETE,
     PROPOSAL_ITEMS_UPDATE,
@@ -167,7 +169,7 @@ async def list_proposals(
 async def get_number_suggestions(
     q: str = Query(max_length=80),
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_any_permission(PROPOSALS_VIEW, PRODUCTION_VIEW, EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW)),
+    _actor: User = Depends(require_any_permission(PROPOSALS_VIEW, PRODUCTION_VIEW, EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW, INSPECTION_VIEW, LOGISTICS_VIEW)),
 ):
     """"Voce quis dizer...?": numeros de proposta parecidos com `q`, para o Desktop quando uma busca volta vazia."""
     return await service.number_suggestions(session, q)
