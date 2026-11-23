@@ -55,6 +55,7 @@ from api.app.modules.proposals.schemas import (
     GalvanizationLoadUpdate,
     GalvanizationLoadVersionRequest,
     GalvanizationReturnRequest,
+    NumberSuggestion,
     PaginatedGalvanizationCandidateResponse,
     PaginatedGalvanizationLoadResponse,
     PaginatedPartialProposalResponse,
@@ -160,6 +161,16 @@ async def list_proposals(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/proposals/number-suggestions", response_model=list[NumberSuggestion])
+async def get_number_suggestions(
+    q: str = Query(max_length=80),
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_any_permission(PROPOSALS_VIEW, PRODUCTION_VIEW, EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW)),
+):
+    """"Voce quis dizer...?": numeros de proposta parecidos com `q`, para o Desktop quando uma busca volta vazia."""
+    return await service.number_suggestions(session, q)
 
 
 @router.get("/proposals/{proposal_id}/family", response_model=ProposalFamilyResponse)

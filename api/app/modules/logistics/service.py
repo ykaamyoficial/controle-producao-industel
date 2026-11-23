@@ -19,6 +19,7 @@ from api.app.modules.logistics import calendar_rules, schemas
 from api.app.modules.logistics.models import LogisticsEvent, LogisticsLoad, LogisticsLog, LogisticsLogItem, load_code
 from api.app.modules.logistics.state_resolver import resolve_state
 from api.app.modules.proposals.models import Proposal
+from api.app.modules.proposals.number_lookup import number_search_clause
 
 
 def _fmt(d: date) -> str:
@@ -212,7 +213,7 @@ async def list_logs(
             LogisticsLog.code.ilike(like), LogisticsLog.state.ilike(like),
             select(LogisticsLogItem.id)
             .join(Proposal, Proposal.id == LogisticsLogItem.proposal_id)
-            .where(LogisticsLogItem.log_id == LogisticsLog.id, LogisticsLogItem.removed_at.is_(None), Proposal.proposal_number.ilike(like))
+            .where(LogisticsLogItem.log_id == LogisticsLog.id, LogisticsLogItem.removed_at.is_(None), or_(Proposal.proposal_number.ilike(like), number_search_clause(search)))
             .exists(),
         ))
     total = (await session.execute(select(func.count()).select_from(LogisticsLog).where(*cond))).scalar_one()
@@ -229,7 +230,7 @@ async def list_eligible(session: AsyncSession, *, search: str | None, limit: int
     cond = [Proposal.active.is_(True), Proposal.is_cancelled.is_(False), Proposal.order_reference.is_not(None), ~in_log]
     if search and search.strip():
         like = f"%{search.strip()}%"
-        cond.append(or_(Proposal.proposal_number.ilike(like), Proposal.customer_name.ilike(like), Proposal.order_reference.ilike(like)))
+        cond.append(or_(Proposal.proposal_number.ilike(like), number_search_clause(search), Proposal.customer_name.ilike(like), Proposal.order_reference.ilike(like)))
     base = select(Proposal, Inspection).join(Inspection, func.lower(Inspection.pd_code) == func.lower(func.trim(Proposal.order_reference))).where(*cond)
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     rows = (await session.execute(base.order_by(Proposal.proposal_number).limit(limit).offset(offset))).all()

@@ -23,7 +23,7 @@ from api.app.modules.inspection.pd_extraction import suggest_pd
 from api.app.modules.logistics import calendar_rules
 from api.app.modules.proposals.models import Proposal
 from api.app.modules.proposals.number_key import match_key
-from api.app.modules.proposals.number_lookup import number_match_clause
+from api.app.modules.proposals.number_lookup import number_match_clause, number_search_clause, number_search_matches
 
 
 def _pd_key(value: str) -> str:
@@ -398,7 +398,7 @@ async def list_inspections(session: AsyncSession, *, stage: str | None, search: 
         like = f"%{search.strip()}%"
         cond.append(or_(
             Inspection.pd_code.ilike(like), Inspection.nqt_code.ilike(like),
-            select(Proposal.id).where(_pd_match(), Proposal.active.is_(True), Proposal.proposal_number.ilike(like)).exists(),
+            select(Proposal.id).where(_pd_match(), Proposal.active.is_(True), or_(Proposal.proposal_number.ilike(like), number_search_clause(search))).exists(),
         ))
     total = (await session.execute(select(func.count()).select_from(Inspection).where(*cond))).scalar_one()
     rows = (await session.execute(select(Inspection).where(*cond).order_by(_since_sql(), Inspection.id).limit(limit).offset(offset))).scalars().all()
@@ -410,7 +410,7 @@ async def list_inspections(session: AsyncSession, *, stage: str | None, search: 
     shown = to_request if stage in (None, "open") else []
     if shown and search and search.strip():
         needle = search.strip().lower()
-        shown = [r for r in shown if needle in (r.pd_code or "").lower() or needle in r.customer_name.lower() or any(needle in n.lower() for n in r.proposal_numbers)]
+        shown = [r for r in shown if needle in (r.pd_code or "").lower() or needle in r.customer_name.lower() or any(needle in n.lower() or number_search_matches(needle, n) for n in r.proposal_numbers)]
     return schemas.InspectionList(
         items=[_out(r, numbers.get(_pd_key(r.pd_code), []), today) for r in rows], total=total,
         counts=schemas.InspectionCounts(open=everything - finished, finished=finished, to_request=len(to_request)),

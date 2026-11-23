@@ -24,6 +24,37 @@ def row_match_key(proposal: Proposal) -> str:
     return proposal.proposal_number_key or re.sub(r"\s+", "", proposal.proposal_number or "").lower()
 
 
+# Entrada que PARECE um numero de proposta inteiro: prefixo opcional, digitos, parcial `-n` opcional.
+# So essas entram na busca pela chave; "acme 5252" ou "lote 3" continuam so substring do texto.
+_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\\-]*[0-9]+(?:-[0-9]+)?$")
+
+
+def _typed_number_key(text: str | None) -> str:
+    stripped = (text or "").strip()
+    return canonical_proposal_key(stripped) if _NUMBER_SHAPE.match(stripped) else ""
+
+
+def number_search_clause(text: str | None) -> ColumnElement[bool]:
+    """Busca livre (D3): numero digitado casa a proposta de chave igual OU a parcial dela (`CP5252` acha `CP5252-1`).
+
+    Complementa o substring do texto original (que continua valendo para entradas parciais como `525`):
+    `5252`/`cp 5252`/`CP5252` acham `CP 05252`, mas `CP5252` NAO acha `CP52520` (so o substring puro de
+    digitos, `5252`, ainda acha, como sempre achou). Texto que nao parece numero devolve `false()`.
+    A igualdade usa `ix_proposals_proposal_number_key`; o `LIKE 'CP5252-%'` da parcial nao (tabela pequena).
+    """
+    key = _typed_number_key(text)
+    if not key:
+        return false()
+    return or_(Proposal.proposal_number_key == key, Proposal.proposal_number_key.startswith(f"{key}-", autoescape=True))
+
+
+def number_search_matches(text: str | None, proposal_number: str | None) -> bool:
+    """Gemeo em Python de `number_search_clause`, para filtros que rodam em memoria."""
+    key = _typed_number_key(text)
+    other = canonical_proposal_key(proposal_number)
+    return bool(key) and bool(other) and (other == key or other.startswith(f"{key}-"))
+
+
 def number_match_clause(entries: Iterable[str]) -> ColumnElement[bool]:
     """Condicao SQL: proposta cuja chave e a de algum dos numeros digitados (usa `ix_proposals_proposal_number_key`)."""
     canonical: set[str] = set()

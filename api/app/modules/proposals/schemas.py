@@ -373,6 +373,13 @@ class WarehouseEnterResult(BaseModel):
     matches: list[str] = Field(default_factory=list)  # so em AMBIGUA: numeros oficiais que casam com a chave
 
 
+class NumberSuggestion(BaseModel):
+    """Sugestao "Voce quis dizer...?": numero oficial da proposta e a chave canonica dele."""
+
+    proposal_number: str
+    key: str
+
+
 class WarehouseEnterResponse(BaseModel):
     items: list[WarehouseEnterResult]
 

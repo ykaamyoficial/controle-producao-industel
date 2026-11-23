@@ -30,7 +30,7 @@ from api.app.modules.proposals.admin_correction import (
 from api.app.modules.proposals.compensation import Allocation, CompensationError, CompensationPlan, ItemSnapshot, RequestedItem, build_compensation_plan
 from api.app.modules.proposals.domain import ProductionStateMachine, ProposalStateMachine
 from api.app.modules.proposals.number_key import canonical_proposal_key, match_key, suggest_similar_keys
-from api.app.modules.proposals.number_lookup import ensure_number_not_duplicate, number_in_use, number_match_clause, row_match_key
+from api.app.modules.proposals.number_lookup import ensure_number_not_duplicate, number_in_use, number_match_clause, number_search_clause, number_search_matches, row_match_key
 from api.app.modules.proposals.models import ExpeditionEvent, ExpeditionItem, FiscalEvent, FiscalInvoice, FiscalInvoiceItem, FiscalRecord, FiscalItem, GalvanizationLoad, GalvanizationLoadEvent, GalvanizationLoadItem, ProductionAllocationTransfer, Proposal, ProposalEvent, ProposalItem, ProposalRemanagement, ProposalRemanagementItem, RemanagementStageTransfer, SyncRun
 from api.app.modules.proposals import remanagement as remanagement_rules
 from api.app.modules.proposals.undo import ACTION_UNDONE, proposal_state_snapshot, undone_event_map
@@ -147,6 +147,7 @@ from api.app.modules.proposals.schemas import (
     SyncSummary,
     ProposalItemUpdate,
     WarehouseProposalSummary,
+    NumberSuggestion,
     WarehouseEnterRequest,
     WarehouseEnterResponse,
     WarehouseEnterResult,
@@ -435,7 +436,7 @@ async def list_production_proposals(
         stmt = stmt.where(or_(Proposal.production_status == normalized_status, Proposal.current_status == normalized_status))
     if search:
         value = f"%{search}%"
-        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value)))
+        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value), number_search_clause(search)))
     rows = (await session.execute(stmt)).scalars().unique().all()
     active = [
         row for row in rows
@@ -460,7 +461,7 @@ async def list_production_items(session: AsyncSession, *, search: str | None, pe
     )
     if search:
         value = f"%{search}%"
-        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value)))
+        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value), number_search_clause(search)))
     rows = (await session.execute(stmt)).scalars().unique().all()
     result: list[ProductionItemRow] = []
     for proposal in rows:
@@ -599,7 +600,7 @@ async def list_warehouse_proposals(session: AsyncSession, *, search: str | None,
         stmt = stmt.where(Proposal.warehouse_status == status.strip().upper())
     if search:
         value = f"%{search}%"
-        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value)))
+        stmt = stmt.where(or_(Proposal.proposal_number.ilike(value), Proposal.customer_name.ilike(value), Proposal.project_name.ilike(value), Proposal.lot.ilike(value), number_search_clause(search)))
     rows = (await session.execute(stmt)).scalars().unique().all()
     rows.sort(key=lambda row: (_warehouse_sort_key(row), -(row.updated_at.timestamp() if row.updated_at else 0), row.id))
     paged = rows[offset:offset + limit]
@@ -656,22 +657,48 @@ _WAREHOUSE_ENTER_MESSAGES = {
 _MAX_SUGGESTIONS = 5
 
 
-async def _warehouse_suggestions(session: AsyncSession, missing: list[str]) -> dict[str, list[str]]:
-    """"Voce quis dizer...?" (D3/D6): numeros oficiais de chave parecida para cada numero nao encontrado."""
-    wanted = {number: canonical_proposal_key(number) for number in missing}
-    if not any(wanted.values()):
-        return {}
-    # shortcut: le todas as chaves de proposta-mae ativas (alguns milhares); filtrar no SQL se passar de dezenas de milhares.
+async def _active_numbers_by_key(session: AsyncSession) -> dict[str, list[str]]:
+    """Chave canonica -> numeros oficiais das propostas-mae ativas (base das sugestoes "Voce quis dizer...?").
+
+    shortcut: le todas as chaves (alguns milhares); filtrar no SQL se passar de dezenas de milhares.
+    """
     rows = (await session.execute(
         select(Proposal.proposal_number_key, Proposal.proposal_number).where(Proposal.active.is_(True), Proposal.parent_proposal_id.is_(None), Proposal.proposal_number_key != "")
     )).all()
     numbers_by_key: dict[str, list[str]] = {}
     for key, number in rows:
         numbers_by_key.setdefault(key, []).append(number)
+    return numbers_by_key
+
+
+async def _warehouse_suggestions(session: AsyncSession, missing: list[str]) -> dict[str, list[str]]:
+    """"Voce quis dizer...?" (D3/D6): numeros oficiais de chave parecida para cada numero nao encontrado."""
+    wanted = {number: canonical_proposal_key(number) for number in missing}
+    if not any(wanted.values()):
+        return {}
+    numbers_by_key = await _active_numbers_by_key(session)
     return {
         number: [official for key in suggest_similar_keys(key, numbers_by_key, _MAX_SUGGESTIONS) for official in sorted(numbers_by_key[key])][:_MAX_SUGGESTIONS]
         for number, key in wanted.items() if key
     }
+
+
+async def number_suggestions(session: AsyncSession, query: str) -> list[NumberSuggestion]:
+    """`GET /proposals/number-suggestions`: ate 5 numeros parecidos, so quando nenhuma proposta ativa tem a chave digitada.
+
+    Entrada sem 3 digitos ou que nao parece um numero (D3) devolve vazio.
+    """
+    key = canonical_proposal_key(query)
+    if not key:
+        return []
+    numbers_by_key = await _active_numbers_by_key(session)
+    if key in numbers_by_key:
+        return []
+    return [
+        NumberSuggestion(proposal_number=number, key=similar)
+        for similar in suggest_similar_keys(key, numbers_by_key, _MAX_SUGGESTIONS)
+        for number in sorted(numbers_by_key[similar])
+    ][:_MAX_SUGGESTIONS]
 
 
 async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEnterRequest, actor: User, *, request_id: str | None) -> WarehouseEnterResponse:
@@ -866,7 +893,7 @@ async def list_galvanization_candidates(session: AsyncSession, *, search: str | 
         pending_away = max(Decimal("0"), pending_total).quantize(Decimal("0.0001"))
         row = _galvanization_candidate_item(proposal, item, available, item_situation, pending_away)
         text = " ".join(str(row.get(field) or "") for field in ("proposal_number", "customer_name", "project_name", "lot", "description", "item_number")).lower()
-        if needle and needle not in text:
+        if needle and needle not in text and not number_search_matches(needle, row["proposal_number"]):
             continue
         rows.append(row)
     rows.sort(key=lambda row: (row["situation"] == "DISPONIVEL", row["production_completed_at"] or datetime.min.replace(tzinfo=UTC), row["proposal_id"], row["item_id"]), reverse=True)
@@ -894,7 +921,7 @@ async def list_galvanization_loads(session: AsyncSession, *, status: str | None,
     if search:
         rows = (await session.execute(ordered)).scalars().unique().all()
         needle = search.lower()
-        rows = [load for load in rows if needle in _galvanization_load_search_text(load)]
+        rows = [load for load in rows if needle in _galvanization_load_search_text(load) or any(number_search_matches(needle, item.proposal.proposal_number) for item in load.items)]
         return PaginatedGalvanizationLoadResponse(items=[_galvanization_load_summary(row) for row in rows[offset:offset + limit]], total=len(rows), limit=limit, offset=offset)
     # Sem busca: contagem e pagina no banco, e so a pagina e carregada.
     total = int((await session.execute(select(func.count()).select_from(GalvanizationLoad).where(*conditions))).scalar_one())
@@ -1117,7 +1144,8 @@ def _proposal_search_clause(search: str | None, *, include_invoices: bool = Fals
         Proposal.proposal_number, " ", Proposal.customer_name, " ",
         func.coalesce(Proposal.project_name, ""), " ", func.coalesce(Proposal.lot, ""),
     ))
-    clause = func.strpos(haystack, needle) > 0  # strpos: sem curingas, igual ao `in` do Python
+    # strpos: sem curingas, igual ao `in` do Python; ou o numero digitado pela chave canonica (D3)
+    clause = or_(func.strpos(haystack, needle) > 0, number_search_clause(search))
     if include_invoices:
         invoice_match = exists().where(
             FiscalInvoice.proposal_id == Proposal.id,
@@ -4503,7 +4531,7 @@ async def _record_expedition_event(
 
 def _filtered_select(stmt: Select, **filters) -> Select:
     if filters["proposal_number"]:
-        stmt = stmt.where(Proposal.proposal_number.ilike(f"%{filters['proposal_number']}%"))
+        stmt = stmt.where(or_(Proposal.proposal_number.ilike(f"%{filters['proposal_number']}%"), number_search_clause(filters["proposal_number"])))
     if filters["customer"]:
         stmt = stmt.where(Proposal.customer_name.ilike(f"%{filters['customer']}%"))
     if filters["project"]:
