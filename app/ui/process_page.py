@@ -408,7 +408,12 @@ class ProcessPage(QWidget):
                     "Nenhum registro disponível",
                     "Assim que houver propostas nesta área, elas aparecerão aqui.",
                 )
+            self.empty_state.suggest_numbers(self, self.service, self.search.text(), self._pick_suggested_number)
         self.table_stack.setCurrentWidget(self.table if has_rows else self.empty_state)
+
+    def _pick_suggested_number(self, number: str) -> None:
+        self.search.setText(number)
+        self.refresh()
 
     def _has_active_filters(self) -> bool:
         return bool(

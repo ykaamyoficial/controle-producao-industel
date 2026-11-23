@@ -204,6 +204,8 @@ class InspectionPage(QWidget):
         self._fill_table()
         self.empty_state.set_action_visible(self._filters_active())
         self.stack.setCurrentWidget(self.table if self._rows else self.empty_state)
+        if not self._rows:
+            self.empty_state.suggest_numbers(self, self.service, self.search.text(), self.search.setText)
         self._sync_buttons()
 
     def _failed(self, exc: Exception, generation: int) -> None:

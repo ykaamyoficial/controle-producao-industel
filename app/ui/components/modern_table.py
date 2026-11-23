@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyledItemDelegate, QStyle, QStyleOptionViewItem, QTableView
 
+from app.services.proposal_number_key import proposal_number_matches
 from app.services.status_sorting import _parse_date
 from app.ui.components.modern_header import ModernHeaderView
 from app.ui.components.operational_table import configure_operational_table
@@ -87,7 +88,7 @@ class ProcessFilterProxy(QSortFilterProxyModel):
         model = self.sourceModel()
         row = model.rows[source_row]
         haystack = " ".join(str(row.get(key) or "") for key, _label in model.columns).lower()
-        return text in haystack
+        return text in haystack or proposal_number_matches(text, row.get("proposta"))
 
 
 class StatusBadgeDelegate(QStyledItemDelegate):

@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from app.ui.components.number_suggestions import NumberSuggestionsBar
 from app.ui.icons import make_icon
 
 
@@ -58,6 +59,8 @@ class EmptyState(QWidget):
         block_layout.addWidget(heading)
         if description:
             block_layout.addWidget(caption)
+        self.suggestions = NumberSuggestionsBar()
+        block_layout.addWidget(self.suggestions, alignment=Qt.AlignCenter)
         if action is not None:
             block_layout.addSpacing(5)
             block_layout.addWidget(action, alignment=Qt.AlignCenter)
@@ -70,6 +73,10 @@ class EmptyState(QWidget):
         sentido quando ha filtro ativo)."""
         if self._action is not None:
             self._action.setVisible(visible)
+
+    def suggest_numbers(self, owner: QWidget, service, text: str, on_pick) -> None:
+        """"Você quis dizer": quando o texto buscado parece número e a lista voltou vazia; `on_pick(numero)` refaz a busca."""
+        self.suggestions.request(owner, service, text, on_pick)
 
     def set_text(self, title: str, description: str = "") -> None:
         heading = self.findChild(QLabel, "EmptyStateTitle")

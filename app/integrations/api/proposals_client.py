@@ -15,6 +15,11 @@ class ProposalsApiClient:
         path = "/api/v1/proposals" + (f"?{params}" if params else "")
         return self.client.get(path, access_token=access_token).data
 
+    def number_suggestions(self, access_token: str, text: str) -> list[dict[str, Any]]:
+        """"Voce quis dizer": ate 5 `{proposal_number, key}` parecidos com o texto (lista vazia se achou exato)."""
+        data = self.client.get("/api/v1/proposals/number-suggestions?" + urlencode({"q": text}), access_token=access_token).data
+        return data if isinstance(data, list) else []
+
     def get_proposal(self, access_token: str, proposal_id: int) -> dict[str, Any]:
         return self.client.get(f"/api/v1/proposals/{proposal_id}", access_token=access_token).data
 

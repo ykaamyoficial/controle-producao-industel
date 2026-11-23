@@ -1106,6 +1106,10 @@ class BackendService:
         """Propostas aguardando baixa no estoque, como a API contou na ultima leitura da lista do Almoxarifado."""
         return int(getattr(self.official_proposal_storage, 'warehouse_pending_stock_deduction', 0) or 0)
 
+    def number_suggestions(self, text: str) -> list[str]:
+        """Numeros parecidos com `text` para "Voce quis dizer"; quem chama trata qualquer falha em silencio."""
+        return self.official_proposal_storage.number_suggestions(text)
+
     def warehouse_enter(self, numbers: list[str]) -> list[dict[str, Any]]:
         """Entrada por numero: um resultado por numero (ENTROU, JA_NA_ABA, JA_ENTREGUE, NAO_ENCONTRADA, CANCELADA, PROPOSTA_PARCIAL)."""
         if not self.user:

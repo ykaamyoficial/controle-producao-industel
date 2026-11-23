@@ -366,6 +366,13 @@ class OfficialProposalApiStorage:
         rows = self.warehouse_rows({"text": proposal_number})
         return next((row for row in rows if int(row.get("id") or 0) == int(proposal_id)), None)
 
+    def number_suggestions(self, text: str) -> list[str]:
+        client, proposals, token = self._client()
+        try:
+            return [str(row["proposal_number"]) for row in proposals.number_suggestions(token, text) if row.get("proposal_number")]
+        finally:
+            client.close()
+
     def warehouse_enter(self, numbers: list[str]) -> list[dict[str, Any]]:
         """Entrada por numero. Um item por numero, na ordem enviada: `number` (digitado), `result`, `proposal_id`,
         `proposal_number` (oficial), `message`, `suggestions` (so NAO_ENCONTRADA) e `matches` (so AMBIGUA)."""

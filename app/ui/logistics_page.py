@@ -331,6 +331,8 @@ class LogisticsPage(QWidget):
             else:
                 self.empty_state.set_text(empty_title, "Ajuste a busca ou limpe os filtros." if filtered else "Nada cadastrado ainda.")
             self.empty_state.set_action_visible(filtered)
+            # A busca de cargas e por codigo; so a de LOGs (que acha por proposta) ganha "Voce quis dizer".
+            self.empty_state.suggest_numbers(self, self.service, self.search.text() if self.tab != "loads" else "", self.search.setText)
         self.stack.setCurrentWidget(widget)
         self._sync_buttons()
 
