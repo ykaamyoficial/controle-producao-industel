@@ -37,6 +37,14 @@ class NumberSearchPureTests(unittest.TestCase):
         self.assertFalse(number_search_matches("CP5252", "CP 52520"))
         self.assertFalse(number_search_matches("cliente", "CP 05252"))
 
+    def test_sufixo_de_parcial_com_p_e_hifen_com_espacos(self):
+        for typed in ("CP5252-P1", "CP5252-p1", "CP 5252 - 1", "CP 5252 -1", "CP5252- 1"):
+            self.assertNotEqual(str(number_search_clause(typed)), "false", typed)
+        self.assertTrue(number_search_matches("CP 5252 - 1", "CP 05252-1"))
+        self.assertTrue(number_search_matches("cp5252-p1", "CP 05252-P1"))
+        self.assertFalse(number_search_matches("CP 5252 - 2", "CP 05252-1"))
+        self.assertEqual(str(number_search_clause("CP 5252 - 1 obra")), "false")
+
 
 @unittest.skipUnless(_integration_enabled(), "PostgreSQL integration tests require APP_ENV=test and POSTGRES_TEST_DATABASE_URL.")
 class ProposalNumberSearchTests(WarehouseApiTestCase):

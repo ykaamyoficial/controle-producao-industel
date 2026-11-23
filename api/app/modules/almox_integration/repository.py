@@ -19,9 +19,11 @@ NAO_LIBERADA = "NAO_LIBERADA"
 DESCONHECIDA = "DESCONHECIDA"
 
 
-def _item(proposal: Proposal, estado: str) -> dict[str, Any]:
+def _item(proposal: Proposal, estado: str, pedido: str | None = None) -> dict[str, Any]:
+    """``numero_proposta_nomus`` e o numero PEDIDO (ou o oficial, quando nao houve pedido); ``numero_oficial`` e o da proposta."""
     return {
-        "numero_proposta_nomus": proposal.proposal_number,
+        "numero_proposta_nomus": pedido if pedido is not None else proposal.proposal_number,
+        "numero_oficial": proposal.proposal_number,
         "estado": estado,
         "atualizado_em": proposal.updated_at.isoformat() if proposal.updated_at else None,
     }
@@ -55,7 +57,8 @@ async def _por_numeros(session: AsyncSession, numeros: list[str]) -> list[dict[s
     """Estado por numero pedido, casando pela chave canonica (`CP 5252` == `cp05252`) e uma vez por chave.
 
     Chave que casa com mais de uma proposta (duplicata antiga): vale a de texto identico ao pedido, se houver;
-    senao ``DESCONHECIDA`` (nunca escolhe a esmo). Quando achada, devolve o numero OFICIAL e ``numero_consultado``."""
+    senao ``DESCONHECIDA`` (nunca escolhe a esmo). Um item por numero PEDIDO: ``numero_proposta_nomus`` repete o pedido
+    e ``numero_oficial`` traz o numero da proposta achada (``None`` quando desconhecida)."""
     pedidos: dict[str, str] = {}
     for numero in numeros:
         if numero.strip():
@@ -73,10 +76,8 @@ async def _por_numeros(session: AsyncSession, numeros: list[str]) -> list[dict[s
             candidatas = [p for p in candidatas if p.proposal_number.strip().lower() == pedido.strip().lower()]
         if len(candidatas) != 1:
             itens.append(
-                {"numero_proposta_nomus": pedido, "estado": DESCONHECIDA, "atualizado_em": None}
+                {"numero_proposta_nomus": pedido, "numero_oficial": None, "estado": DESCONHECIDA, "atualizado_em": None}
             )
         else:
-            itens.append(
-                {**_item(candidatas[0], almox_state(candidatas[0]) or NAO_LIBERADA), "numero_consultado": pedido}
-            )
+            itens.append(_item(candidatas[0], almox_state(candidatas[0]) or NAO_LIBERADA, pedido))
     return itens

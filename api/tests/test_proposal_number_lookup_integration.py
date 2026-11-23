@@ -59,6 +59,40 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         self.assertIsNone(self._row(second).warehouse_status)
         self.assertEqual(self._warehouse_numbers(), set())
 
+    def test_duplicata_antiga_com_uma_cancelada_entra_a_viva(self):
+        first, second = self._make_duplicate("CP 05530", "CP05530")
+        self._set(first, is_cancelled=True)
+        item = self._enter(["CP 5530"])[0]
+        self.assertEqual((item["result"], item["proposal_id"], item["proposal_number"]), ("ENTROU", second, "CP05530"))
+        self.assertIsNone(self._row(first).warehouse_status)
+
+    def test_duplicata_antiga_com_uma_inativa_entra_a_ativa(self):
+        first, second = self._make_duplicate("CP 05531", "CP05531")
+        self._set(second, active=False)
+        item = self._enter(["5531"])[0]
+        self.assertEqual((item["result"], item["proposal_id"]), ("ENTROU", first))
+
+    def test_duplicata_antiga_duas_vivas_texto_identico_entra_a_identica(self):
+        first, second = self._make_duplicate("CP 05530", "CP05530")
+        for typed, expected in (("cp05530", second), (" CP 05530 ", first)):
+            self._set(first, warehouse_status=None)
+            self._set(second, warehouse_status=None)
+            item = self._enter([typed])[0]
+            self.assertEqual((item["result"], item["proposal_id"]), ("ENTROU", expected), typed)
+
+    def test_duplicata_antiga_duas_vivas_sem_texto_identico_e_ambigua(self):
+        self._make_duplicate("CP 05530", "CP05530")
+        for typed in ("CP5530", "5530", "CP 5530"):
+            item = self._enter([typed])[0]
+            self.assertEqual(item["result"], "AMBIGUA", typed)
+        self.assertEqual(self._warehouse_numbers(), set())
+
+    def test_duas_canceladas_continua_ambigua(self):
+        first, second = self._make_duplicate("CP 05530", "CP05530")
+        self._set(first, is_cancelled=True)
+        self._set(second, is_cancelled=True)
+        self.assertEqual(self._enter(["CP 5530"])[0]["result"], "AMBIGUA")
+
     def test_nao_encontrada_sugere_numeros_oficiais_parecidos(self):
         self._make("CP 05252")
         self._make("CP 05253")
@@ -79,7 +113,14 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         mae = self._make("CP 07770")
         self._make("CP 07771", parent_proposal_id=mae)
         self._make("CP 07772", active=False)
-        self.assertEqual(self._enter(["CP 7773"])[0]["suggestions"], ["CP 07770"])  # 07771 e filha, 07772 inativa
+        self._make("CP 07773", is_cancelled=True)
+        self.assertEqual(self._enter(["CP 7774"])[0]["suggestions"], ["CP 07770"])  # 07771 e filha, 07772 inativa, 07773 cancelada
+        self.assertEqual(self._suggest("CP 7774"), ["CP 07770"])
+
+    def _suggest(self, q):
+        response = self.client.get(f"{API}/proposals/number-suggestions", params={"q": q}, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return [row["proposal_number"] for row in response.json()]
 
     # ---- D7: SEM_PARAFUSOS fora da aba ---------------------------------------------------------
     def test_sem_parafusos_sai_de_lista_itens_e_contador_e_a_entrada_diz_sem_almoxarifado(self):
@@ -119,9 +160,12 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         # parcial `-1` tem chave propria: nao colide com a mae
         self.assertEqual(self._create("CP 05252-1").status_code, 201)
 
-    def test_cancelada_tambem_ocupa_a_chave(self):
+    def test_cancelada_e_inativa_nao_ocupam_a_chave(self):
         self._make("CP 05252", is_cancelled=True)
-        self.assertEqual(self._create("CP05252").json()["error"]["code"], "PROPOSAL_NUMBER_DUPLICATE")
+        self.assertEqual(self._create("CP05252").status_code, 201)
+        self._make("CP 05260", active=False)
+        self.assertEqual(self._create("CP05260").status_code, 201)
+        self.assertEqual(self._create("cp 5252").json()["error"]["code"], "PROPOSAL_NUMBER_DUPLICATE")  # a nova, viva, ocupa
 
     def _sync(self, legacy_id, number, seed):
         proposal = {
@@ -145,6 +189,31 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         self.assertEqual(sorted(self._numbers()), ["CP 05252", "CP 05300"])
         livre = self._sync(802, "CP 05301", 5)  # renomeio para chave livre segue
         self.assertEqual((livre["updated"], livre["rejected"]), (1, 0))
+
+    def test_sync_dry_run_aplica_o_mesmo_guarda_da_rodada_real(self):
+        self.assertEqual(self._sync(800, "CP 05252", 1)["created"], 1)
+        self.assertEqual(self._sync(802, "CP 05300", 3)["created"], 1)
+
+        def dry(*payloads):
+            proposals = [
+                {
+                    "legacy_id": legacy_id, "proposal_number": number, "customer_name": "Cliente Legado", "current_area": "PRODUCAO", "current_status": "EM PRODUCAO",
+                    "source": "sqlite", "source_hash": f"{seed:064d}", "items": [],
+                }
+                for legacy_id, number, seed in payloads
+            ]
+            batch = {"source_identifier": "legacy.db", "dry_run": True, "batch_number": 1, "batch_total": 1, "proposals": proposals}
+            response = self.client.post(f"{API}/admin/sync/proposals", json=batch, headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        nova = dry((801, "CP05252", 2))
+        self.assertEqual((nova["created"], nova["rejected"]), (0, 1))
+        renomeio = dry((802, "cp5252", 4))
+        self.assertEqual((renomeio["updated"], renomeio["rejected"]), (0, 1))
+        no_lote = dry((810, "CP 05400", 5), (811, "CP05400", 6), (812, "CP 05401", 7))
+        self.assertEqual((no_lote["created"], no_lote["rejected"]), (2, 1))
+        self.assertEqual(sorted(self._numbers()), ["CP 05252", "CP 05300"])  # dry run nao grava
 
     def test_sync_reenvio_de_duplicata_antiga_ja_existente_nao_quebra(self):
         first, second = self._make_duplicate("CP 05530", "CP05530")
@@ -181,13 +250,16 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         self._make("CP 05252")
         self._make("CP 05253", is_cancelled=True)
         items = self._estados(["CP5252", "cp 05252", "5253", "CP 9999", "  "])
-        self.assertEqual([(i["numero_proposta_nomus"], i["estado"]) for i in items], [("CP 05252", "NAO_LIBERADA"), ("CP 05253", "RETIRADA"), ("CP 9999", "DESCONHECIDA")])
-        self.assertEqual(items[0]["numero_consultado"], "CP5252")
+        self.assertEqual(
+            [(i["numero_proposta_nomus"], i["numero_oficial"], i["estado"]) for i in items],
+            [("CP5252", "CP 05252", "NAO_LIBERADA"), ("5253", "CP 05253", "RETIRADA"), ("CP 9999", None, "DESCONHECIDA")],
+        )
+        self.assertNotIn("numero_consultado", items[0])
         self._make_duplicate("CP 05530", "CP05530")
         by_number = {i["numero_proposta_nomus"]: i["estado"] for i in self._estados(["CP 5530", "CP05530"])}
         self.assertEqual(by_number, {"CP 5530": "DESCONHECIDA"})  # mesma chave = um pedido so; ambigua sem texto identico
         exact = self._estados(["CP05530"])
-        self.assertEqual((exact[0]["numero_proposta_nomus"], exact[0]["estado"]), ("CP05530", "NAO_LIBERADA"))
+        self.assertEqual((exact[0]["numero_proposta_nomus"], exact[0]["numero_oficial"], exact[0]["estado"]), ("CP05530", "CP05530", "NAO_LIBERADA"))
 
     # ---- Inspecao ------------------------------------------------------------------------------------
     def test_inspecao_lookup_por_chave_e_duplicata_da_409(self):
@@ -199,6 +271,14 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
         response = self.client.get(f"{API}/inspections/proposal-lookup", params={"number": "CP 5530"}, headers=self.headers)
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "INSPECTION_PROPOSAL_AMBIGUOUS"))
         self.assertIn("CP05530", response.json()["error"]["message"])
+        exact = self.client.get(f"{API}/inspections/proposal-lookup", params={"number": " cp05530 "}, headers=self.headers)
+        self.assertEqual((exact.status_code, exact.json()["proposal_number"]), (200, "CP05530"))
+
+    def test_inspecao_lookup_duplicata_com_cancelada_acha_a_viva(self):
+        first, second = self._make_duplicate("CP 05530", "CP05530")
+        self._set(first, is_cancelled=True)
+        response = self.client.get(f"{API}/inspections/proposal-lookup", params={"number": "5530"}, headers=self.headers)
+        self.assertEqual((response.status_code, response.json()["proposal_number"], response.json()["is_cancelled"]), (200, "CP05530", False))
 
 
 if __name__ == "__main__":

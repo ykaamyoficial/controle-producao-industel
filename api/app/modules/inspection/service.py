@@ -23,7 +23,7 @@ from api.app.modules.inspection.pd_extraction import suggest_pd
 from api.app.modules.logistics import calendar_rules
 from api.app.modules.proposals.models import Proposal
 from api.app.modules.proposals.number_key import match_key
-from api.app.modules.proposals.number_lookup import number_match_clause, number_search_clause, number_search_matches
+from api.app.modules.proposals.number_lookup import number_match_clause, number_search_clause, number_search_matches, resolve_candidates
 
 
 def _pd_key(value: str) -> str:
@@ -278,7 +278,8 @@ def _is_cancelled(proposal: Proposal) -> bool:
 async def proposal_lookup(session: AsyncSession, number: str) -> schemas.ProposalLookupOut:
     """Acha a proposta ativa pelo numero pela chave canonica ("CP 05610" == "cp5610" == "5610").
 
-    Chave com mais de uma proposta ativa (duplicata antiga) e recusada (409): nao escolhe a esmo."""
+    Chave com mais de uma proposta ativa (duplicata antiga): descarta as canceladas, depois vale a de texto
+    identico ao digitado; se ainda sobrar mais de uma, 409 (nao escolhe a esmo)."""
     proposals = []
     if match_key(number):
         proposals = (
@@ -286,6 +287,7 @@ async def proposal_lookup(session: AsyncSession, number: str) -> schemas.Proposa
                 select(Proposal).where(number_match_clause([number]), Proposal.active.is_(True)).order_by(Proposal.id).limit(6)
             )
         ).scalars().all()
+        proposals = resolve_candidates(list(proposals), number)
     if not proposals:
         raise ApiError(error_codes.INSPECTION_PROPOSAL_NOT_FOUND, "Nenhuma proposta ativa tem esse numero.", status_code=404)
     if len(proposals) > 1:

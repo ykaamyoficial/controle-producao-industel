@@ -30,7 +30,7 @@ from api.app.modules.proposals.admin_correction import (
 from api.app.modules.proposals.compensation import Allocation, CompensationError, CompensationPlan, ItemSnapshot, RequestedItem, build_compensation_plan
 from api.app.modules.proposals.domain import ProductionStateMachine, ProposalStateMachine
 from api.app.modules.proposals.number_key import canonical_proposal_key, match_key, suggest_similar_keys
-from api.app.modules.proposals.number_lookup import ensure_number_not_duplicate, number_in_use, number_match_clause, number_search_clause, number_search_matches, row_match_key
+from api.app.modules.proposals.number_lookup import ensure_number_not_duplicate, number_in_use, number_match_clause, number_search_clause, number_search_matches, operational_clause, resolve_candidates, row_match_key
 from api.app.modules.proposals.models import ExpeditionEvent, ExpeditionItem, FiscalEvent, FiscalInvoice, FiscalInvoiceItem, FiscalRecord, FiscalItem, GalvanizationLoad, GalvanizationLoadEvent, GalvanizationLoadItem, ProductionAllocationTransfer, Proposal, ProposalEvent, ProposalItem, ProposalRemanagement, ProposalRemanagementItem, RemanagementStageTransfer, SyncRun
 from api.app.modules.proposals import remanagement as remanagement_rules
 from api.app.modules.proposals.undo import ACTION_UNDONE, proposal_state_snapshot, undone_event_map
@@ -169,11 +169,7 @@ def _proposal_is_cancelled(proposal: Proposal) -> bool:
 
 def _proposal_operational_clause():
     """Defesa para dados antigos que possam ter status CANCELADA sem a flag coerente."""
-    return (
-        Proposal.is_cancelled.is_(False)
-        & (func.coalesce(Proposal.current_status, "") != "CANCELADA")
-        & (func.coalesce(Proposal.general_status, "") != "CANCELADA")
-    )
+    return operational_clause()
 
 
 def _ensure_proposal_not_cancelled(proposal: Proposal) -> None:
@@ -658,12 +654,12 @@ _MAX_SUGGESTIONS = 5
 
 
 async def _active_numbers_by_key(session: AsyncSession) -> dict[str, list[str]]:
-    """Chave canonica -> numeros oficiais das propostas-mae ativas (base das sugestoes "Voce quis dizer...?").
+    """Chave canonica -> numeros oficiais das propostas-mae ativas e nao canceladas (base das sugestoes "Voce quis dizer...?").
 
     shortcut: le todas as chaves (alguns milhares); filtrar no SQL se passar de dezenas de milhares.
     """
     rows = (await session.execute(
-        select(Proposal.proposal_number_key, Proposal.proposal_number).where(Proposal.active.is_(True), Proposal.parent_proposal_id.is_(None), Proposal.proposal_number_key != "")
+        select(Proposal.proposal_number_key, Proposal.proposal_number).where(Proposal.active.is_(True), operational_clause(), Proposal.parent_proposal_id.is_(None), Proposal.proposal_number_key != "")
     )).all()
     numbers_by_key: dict[str, list[str]] = {}
     for key, number in rows:
@@ -684,7 +680,7 @@ async def _warehouse_suggestions(session: AsyncSession, missing: list[str]) -> d
 
 
 async def number_suggestions(session: AsyncSession, query: str) -> list[NumberSuggestion]:
-    """`GET /proposals/number-suggestions`: ate 5 numeros parecidos, so quando nenhuma proposta ativa tem a chave digitada.
+    """`GET /proposals/number-suggestions`: ate 5 numeros parecidos, so quando nenhuma proposta-mae ativa e nao cancelada tem a chave digitada.
 
     Entrada sem 3 digitos ou que nao parece um numero (D3) devolve vazio.
     """
@@ -705,7 +701,8 @@ async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEn
     """Coloca no Almoxarifado (EM_SEPARACAO) as propostas digitadas. Resultado independente por numero.
 
     O numero casa pela chave canonica (`CP 5252` == `cp05252` == `5252`). Chave com mais de uma
-    proposta ativa (duplicata antiga) e AMBIGUA: nada entra. As linhas sao travadas (FOR UPDATE, por id)
+    proposta viva (duplicata antiga; cancelada/inativa e descartada e, restando mais de uma, vale a de texto
+    identico ao digitado) e AMBIGUA: nada entra. As linhas sao travadas (FOR UPDATE, por id)
     e o status e lido ja travado: so entra quem esta sem status ou aguardando confirmacao, entao nunca
     regride um status mais avancado."""
     rows = (
@@ -724,7 +721,7 @@ async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEn
     suggestions = await _warehouse_suggestions(session, [number for number in payload.numbers if match_key(number) not in by_key])
     results: list[WarehouseEnterResult] = []
     for number in payload.numbers:
-        matches = by_key.get(match_key(number), [])
+        matches = resolve_candidates(by_key.get(match_key(number), []), number)
         proposal = matches[0] if len(matches) == 1 else None
         if not matches:
             outcome = "NAO_ENCONTRADA"
@@ -7757,8 +7754,19 @@ def _validate_batch(batch: ProposalSyncBatch) -> list[str]:
 
 async def _simulate(session: AsyncSession, batch: ProposalSyncBatch) -> SyncSummary:
     summary = SyncSummary(received=len(batch.proposals), dry_run=True)
+    claimed: dict[str, str] = {}  # chave -> numero ja "criado" neste lote (a rodada real veria a anterior no banco)
     for payload in batch.proposals:
         existing = (await session.execute(select(Proposal).where(Proposal.legacy_id == payload.legacy_id))).scalars().first()
+        if existing is None or (not _proposal_is_cancelled(existing) and existing.source_hash != payload.source_hash and existing.proposal_number != payload.proposal_number):
+            # mesmo guarda da rodada real (D5): proposta nova ou renomeada para chave ocupada e rejeitada
+            if not await _sync_number_allowed(session, payload, summary, exclude_id=existing.id if existing else None):
+                continue
+            key = match_key(payload.proposal_number)
+            if claimed.get(key, payload.proposal_number) != payload.proposal_number:
+                summary.rejected += 1
+                summary.errors.append(f"proposta legacy_id {payload.legacy_id}: O numero {payload.proposal_number} e o mesmo de {claimed[key]}, tambem neste lote.")
+                continue
+            claimed[key] = payload.proposal_number
         if existing is None:
             summary.created += 1
         elif _proposal_is_cancelled(existing):

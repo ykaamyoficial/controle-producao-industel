@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from sqlalchemy import ColumnElement, false, func, or_, select
+from sqlalchemy import ColumnElement, false, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core import error_codes
@@ -24,9 +24,41 @@ def row_match_key(proposal: Proposal) -> str:
     return proposal.proposal_number_key or re.sub(r"\s+", "", proposal.proposal_number or "").lower()
 
 
+def row_is_cancelled(proposal: Proposal) -> bool:
+    """Cancelada pela flag ou por status CANCELADA (mesma regra de `_proposal_is_cancelled` do service)."""
+    return bool(
+        proposal.is_cancelled
+        or str(proposal.current_status or "").strip().upper() == "CANCELADA"
+        or str(proposal.general_status or "").strip().upper() == "CANCELADA"
+    )
+
+
+def operational_clause() -> ColumnElement[bool]:
+    """Condicao SQL: proposta nao cancelada (flag e status), para dados antigos sem flag coerente."""
+    return (
+        Proposal.is_cancelled.is_(False)
+        & (func.coalesce(Proposal.current_status, "") != "CANCELADA")
+        & (func.coalesce(Proposal.general_status, "") != "CANCELADA")
+    )
+
+
+def resolve_candidates(rows: list[Proposal], typed: str) -> list[Proposal]:
+    """Entre as propostas de mesma chave, as que valem para o numero digitado (uma = achada; mais de uma = ambigua).
+
+    (a) descarta canceladas e inativas se sobrar ao menos uma viva; (b) se ainda ha mais de uma, vale a de texto
+    identico ao digitado (strip, sem caixa); (c) senao devolve todas (o chamador responde AMBIGUA/409).
+    """
+    pool = [row for row in rows if row.active and not row_is_cancelled(row)] or list(rows)
+    if len(pool) > 1:
+        exact = [row for row in pool if row.proposal_number.strip().lower() == typed.strip().lower()]
+        if len(exact) == 1:
+            return exact
+    return pool
+
+
 # Entrada que PARECE um numero de proposta inteiro: prefixo opcional, digitos, parcial `-n` opcional.
 # So essas entram na busca pela chave; "acme 5252" ou "lote 3" continuam so substring do texto.
-_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\\-]*[0-9]+(?:-[0-9]+)?$")
+_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\\-]*[0-9]+(?:\s*-\s*[Pp]?[0-9]+)?$")
 
 
 def _typed_number_key(text: str | None) -> str:
@@ -87,20 +119,28 @@ async def number_in_use(session: AsyncSession, number: str) -> bool:
 
 
 async def ensure_number_not_duplicate(session: AsyncSession, number: str, *, exclude_id: int | None = None) -> None:
-    """D5: recusa (409 `PROPOSAL_NUMBER_DUPLICATE`) numero novo cuja chave ja e de OUTRA proposta com texto diferente.
+    """D5: recusa (409 `PROPOSAL_NUMBER_DUPLICATE`) numero novo cuja chave ja e de OUTRA proposta ativa com texto diferente.
 
-    Vale para qualquer proposta existente, cancelada ou nao: a cancelada continua guardando o
-    historico daquele numero. Texto identico nao e tratado aqui: segue o fluxo atual
-    (`PROPOSAL_NUMBER_ALREADY_EXISTS` pela unique). `exclude_id` e a propria proposta no renomeio.
-    shortcut: sem trava entre a checagem e o INSERT; duas criacoes simultaneas de variantes ainda passam
-    (o indice da chave e nao unico, D4); o relatorio de duplicatas as pega.
+    So conta proposta ativa e nao cancelada (a cancelada/inativa guarda o historico, mas nao ocupa o numero).
+    Texto identico nao e tratado aqui: segue o fluxo atual (`PROPOSAL_NUMBER_ALREADY_EXISTS` pela unique).
+    `exclude_id` e a propria proposta no renomeio. Um lock consultivo por chave, preso ate o fim da transacao,
+    serializa checagem e INSERT de criacoes simultaneas da mesma chave.
     """
-    others = await proposals_with_number(session, number, exclude_id=exclude_id)
-    if not others or any(text == number for _id, text in others):
+    key = match_key(number)
+    if key:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=key))
+    stmt = (
+        select(Proposal.id, Proposal.proposal_number)
+        .where(number_match_clause([number]), Proposal.active.is_(True), operational_clause())
+        .order_by(Proposal.id)
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Proposal.id != exclude_id)
+    others = [(int(row_id), existing) for row_id, existing in (await session.execute(stmt)).all()]
+    if not others or any(existing == number for _id, existing in others):
         return
-    existing = others[0][1]
     raise ApiError(
         error_codes.PROPOSAL_NUMBER_DUPLICATE,
-        f"O numero {number} e o mesmo da proposta {existing} ja cadastrada (muda so espaco, zero a esquerda ou hifen). Use o numero existente.",
+        f"O numero {number} e o mesmo da proposta {others[0][1]} ja cadastrada (muda so espaco, zero a esquerda ou hifen). Use o numero existente.",
         status_code=409,
     )
