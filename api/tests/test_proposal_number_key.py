@@ -4,7 +4,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-from api.app.modules.proposals.number_key import canonical_proposal_key, suggest_similar_keys
+from api.app.modules.proposals.number_key import canonical_proposal_key, match_key, suggest_similar_keys
 
 MIGRATION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "20261123_0048_proposal_number_key.py"
 
@@ -101,6 +101,14 @@ class SuggestSimilarKeysTests(unittest.TestCase):
 
     def test_accepts_generator(self):
         self.assertEqual(suggest_similar_keys("CP5251", (k for k in ["CP5252"])), ["CP5252"])
+
+
+class MatchKeyTests(unittest.TestCase):
+    def test_usa_a_chave_canonica_e_cai_no_texto_sem_digito(self):
+        self.assertEqual(match_key(" cp 05252 "), "CP5252")
+        self.assertEqual(match_key("E-NULO "), "e-nulo")
+        self.assertEqual(match_key("E - NULO"), "e-nulo")
+        self.assertEqual((match_key(""), match_key(None), match_key("   ")), ("", "", ""))
 
 
 if __name__ == "__main__":

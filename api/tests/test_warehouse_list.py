@@ -17,10 +17,10 @@ class WarehouseListTests(WarehouseApiTestCase):
             "W-EMSEP": {"warehouse_status": "EM_SEPARACAO"},
             "W-SEP": {"warehouse_status": "SEPARADO"},
             "W-PARC": {"warehouse_status": "ALMOXARIFADO_ENTREGUE_PARCIAL"},
-            "W-SEMP": {"warehouse_status": "SEM_PARAFUSOS"},
             "W-ENT-PEND": {"warehouse_status": "ALMOXARIFADO_ENTREGUE"},
         }
         ocultas = {
+            "W-SEMP": {"warehouse_status": "SEM_PARAFUSOS"},  # "Sem almoxarifado" nao aparece mais na aba (D7)
             "W-NULL": {},
             "W-AGU": {"warehouse_status": "AGUARDANDO_CONFIRMACAO"},
             "W-ENT-BAIXA": {"warehouse_status": "ALMOXARIFADO_ENTREGUE", "warehouse_stock_deducted_at": DONE},
@@ -70,17 +70,17 @@ class WarehouseListTests(WarehouseApiTestCase):
             self._make(number, warehouse_status="SEPARADO")
         self._make("C-PARC", warehouse_status="ALMOXARIFADO_ENTREGUE_PARCIAL")
         self._make("C-ENT", warehouse_status="ALMOXARIFADO_ENTREGUE")
-        # nao contam: ja baixada, em separacao, sem parafusos
+        # nao contam: ja baixada, em separacao; sem parafusos nem aparece na aba
         self._make("C-SEP-BX", warehouse_status="SEPARADO", warehouse_stock_deducted_at=DONE)
         self._make("C-EMSEP", warehouse_status="EM_SEPARACAO")
         self._make("C-SEMP", warehouse_status="SEM_PARAFUSOS")
 
         full = self._warehouse_list()
         self.assertEqual(full["pending_stock_deduction"], 5)
-        self.assertEqual(full["total"], 8)
+        self.assertEqual(full["total"], 7)
         paged = self._warehouse_list(limit=2, offset=2)
         self.assertEqual(len(paged["items"]), 2)
-        self.assertEqual(paged["total"], 8)
+        self.assertEqual(paged["total"], 7)
         self.assertEqual(paged["pending_stock_deduction"], 5)
         searched = self._warehouse_list(search="C-SEP-1")
         self.assertEqual(searched["total"], 1)
@@ -107,7 +107,7 @@ class WarehouseListTests(WarehouseApiTestCase):
         self._make("O-SEP", warehouse_status="SEPARADO")
         self._make("O-EMSEP", warehouse_status="EM_SEPARACAO")
         order = [row["proposal_number"] for row in self._warehouse_list()["items"]]
-        self.assertEqual(order, ["O-EMSEP", "O-SEP", "O-SEMP", "O-ENT"])
+        self.assertEqual(order, ["O-EMSEP", "O-SEP", "O-ENT"])  # O-SEMP (SEM_PARAFUSOS) fica fora da aba
 
 
 if __name__ == "__main__":
