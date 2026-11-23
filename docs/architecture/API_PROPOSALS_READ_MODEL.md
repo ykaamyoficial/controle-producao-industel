@@ -112,6 +112,7 @@ Leitura:
 - `GET /api/v1/proposals/{id}/items`
 - `GET /api/v1/proposal-items/{id}`
 - `GET /api/v1/proposals/by-legacy-id/{legacy_id}`
+- `GET /api/v1/proposals/number-suggestions?q=...` ("Voce quis dizer...?", abaixo)
 
 Sincronizacao administrativa:
 
@@ -140,6 +141,34 @@ Ordenacao permitida:
 - `deadline_date`;
 - `legacy_updated_at`;
 - `synced_at`.
+
+## Busca livre pelo numero da proposta (D3)
+
+Toda busca livre que inclui o numero da proposta (`search` do Controle Geral, Producao, itens,
+Almoxarifado, Expedicao, Fiscal, cargas de Galvanizacao, Inspecao e Logistica, e o filtro
+`proposal_number` de `GET /proposals`) casa o texto digitado de duas formas, em OU:
+
+1. substring do texto original (numero, cliente, obra, lote), como sempre foi: `525` e `cp 5252` acham `CP 05252` e tambem `CP 52520`;
+2. chave canonica (`proposal_number_key`), so quando a entrada inteira parece um numero (prefixo opcional, digitos, parcial `-n` opcional): `CP5252`, `5252`, `cp 5252`, `cp-05252` acham `CP 05252`.
+
+Pela chave, a proposta casa se a chave e igual a digitada OU e parcial dela (`CP5252` acha `CP5252-1`). `CP5252` NAO acha `CP52520` pela chave; so o substring de digitos puro (`5252`) ou com espaco (`cp 5252`) ainda o acha, por ser substring do texto, como antes. Texto com cliente/obra/lote nao vira chave. Duplicatas antigas de mesma chave aparecem juntas. A igualdade da chave usa `ix_proposals_proposal_number_key`; o `LIKE 'CP5252-%'` da parcial e o substring nao usam indice (varredura, como o `ilike` anterior; custo extra de uma comparacao por linha).
+
+### `GET /api/v1/proposals/number-suggestions?q=<texto>`
+
+Sugestao "Voce quis dizer...?" para o Desktop chamar quando uma busca voltar vazia.
+
+- Permissao: qualquer uma entre `proposals.view`, `production.view`, `expedition.view`, `fiscal.view`, `galvanization.view`. Sem token: 401; sem permissao: 403; sem `q`: 422 (`q` ate 80 caracteres).
+- Base: chaves das propostas-mae ativas. Ate 5 itens, mais proximo numericamente primeiro (`suggest_similar_keys`: mesmo prefixo e sufixo de parcial, digitos a ate 1 edicao).
+- Lista vazia quando alguma proposta ativa ja tem a chave digitada (a busca exata acharia), quando `q` tem menos de 3 digitos ou nao tem digito, ou nao ha parecido.
+
+```json
+[
+  {"proposal_number": "CP 05253", "key": "CP5253"},
+  {"proposal_number": "CP 05252", "key": "CP5252"}
+]
+```
+
+(resposta para `q=CP 5254`). A sugestao nunca entra sozinha: o usuario confirma e refaz a busca com o numero sugerido.
 
 ## Permissoes
 
