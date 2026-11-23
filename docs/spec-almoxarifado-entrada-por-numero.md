@@ -28,19 +28,22 @@ Não apagar nenhum dado. "Sumir da aba" é filtro de listagem, nunca exclusão.
 
 ## Regras de negócio
 
-**Quem aparece na aba Propostas** (`GET /warehouse/proposals`): proposta ativa, não cancelada, sem mãe, com `warehouse_status` em `EM_SEPARACAO`, `SEPARADO`, `ALMOXARIFADO_ENTREGUE_PARCIAL`, `SEM_PARAFUSOS`, ou `ALMOXARIFADO_ENTREGUE` **com baixa pendente**. Ficam fora: `NULL` (Não definido), `AGUARDANDO_CONFIRMACAO` e `ALMOXARIFADO_ENTREGUE` com baixa confirmada.
+**Quem aparece na aba Propostas** (`GET /warehouse/proposals`): proposta ativa, não cancelada, sem mãe, com `warehouse_status` em `EM_SEPARACAO`, `SEPARADO`, `ALMOXARIFADO_ENTREGUE_PARCIAL` ou `ALMOXARIFADO_ENTREGUE` **com baixa pendente**. Ficam fora: `NULL` (Não definido), `AGUARDANDO_CONFIRMACAO`, `SEM_PARAFUSOS` (desde 2026-11-23, ver `plano-busca-inteligente-numero-proposta.md` D7; o dado continua gravado) e `ALMOXARIFADO_ENTREGUE` com baixa confirmada.
 
 **Entrada por número:** aceita lista (vírgula, espaço ou quebra de linha), sem repetidos. Para cada número, resultado individual:
 - `ENTROU`: estava `NULL` ou `AGUARDANDO_CONFIRMACAO`; vira `EM_SEPARACAO`.
-- `JA_NA_ABA`: já em separação/separado/parcial/sem parafusos.
+- `JA_NA_ABA`: já em separação/separado/parcial.
+- `SEM_ALMOXARIFADO`: marcada como sem almoxarifado (`SEM_PARAFUSOS`); não reabre sozinha.
 - `JA_ENTREGUE`: já entregue.
-- `NAO_ENCONTRADA`, `CANCELADA`, `PROPOSTA_PARCIAL` (número de proposta filha: orientar a usar a mãe).
+- `NAO_ENCONTRADA` (com `suggestions`: até 5 números oficiais parecidos), `CANCELADA`, `PROPOSTA_PARCIAL` (número de proposta filha: orientar a usar a mãe).
+- `AMBIGUA`: a chave do número casa com mais de uma proposta ativa (duplicata antiga); nada entra e `matches` lista os números oficiais.
+O número casa pela chave canônica (`CP 5252`, `cp05252`, `CP5252` e `5252` são a mesma); repetidos são pela chave. Cada resultado traz `number` (digitado) e `proposal_number` (oficial).
 Operação por número independente: um erro não derruba os outros. Idempotente (repetir não duplica nem regride status).
 
 **Baixa no estoque:**
 - Só pode ser confirmada com `warehouse_status` em `SEPARADO`, `ALMOXARIFADO_ENTREGUE_PARCIAL` ou `ALMOXARIFADO_ENTREGUE`.
 - Guarda quando e quem (campos novos na proposta). Pode ser desfeita (volta a pendente).
-- `SEM_PARAFUSOS` não tem baixa (não há material separado): nunca conta no contador.
+- `SEM_PARAFUSOS` não tem baixa (não há material separado): nunca conta no contador e, desde 2026-11-23, nem aparece na aba.
 - **Contador** = propostas na aba com status `SEPARADO`, `ALMOXARIFADO_ENTREGUE_PARCIAL` ou `ALMOXARIFADO_ENTREGUE` **e baixa pendente**. Calculado na API (não somado só nas linhas da página).
 
 **Transições** (`WAREHOUSE_NEXT_STATUSES`): mantém as atuais e acrescenta `EM_SEPARACAO -> SEM_PARAFUSOS`, porque a entrada agora vai direto a EM_SEPARACAO e senão "Sem parafusos" ficaria inalcançável.
@@ -113,7 +116,7 @@ Permissão: a mesma do status de Almoxarifado (`proposals.change_status` na áre
 
 - ~~**P1**~~ Fechada em 2026-11-07 (D12, Henrique): propostas antigas `ENTREGUE` são marcadas como "baixa feita" no backfill.
 - ~~**P2**~~ Fechada em 2026-11-07 (Henrique): propostas antigas em `SEPARADO` sem baixa entram no contador desde o primeiro dia.
-- ~~**P3**~~ Fechada em 2026-11-07 (Henrique): `SEM_PARAFUSOS` continua na aba como hoje.
+- ~~**P3**~~ Fechada em 2026-11-07 (Henrique): `SEM_PARAFUSOS` continua na aba como hoje. **Revista em 2026-11-23 (D7 do plano da busca inteligente): `SEM_PARAFUSOS` sai da aba.**
 
 Sem perguntas em aberto.
 

@@ -48,6 +48,7 @@ Mensagens tratadas para usuario final:
 
 - `PROPOSAL_VERSION_CONFLICT`: orienta recarregar dados oficiais.
 - `PROPOSAL_NUMBER_ALREADY_EXISTS`: informa duplicidade de numero.
+- `PROPOSAL_NUMBER_DUPLICATE` (409): o numero novo tem a mesma chave canonica (espaco, zero a esquerda, hifen) de outra proposta; a mensagem cita o numero existente.
 - conexao/timeout: informa indisponibilidade do servidor e mantem dados na tela.
 - `401`, `403`, `422`: mensagens sem traceback nem payload bruto.
 
