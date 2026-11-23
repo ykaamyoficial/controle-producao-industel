@@ -29,6 +29,7 @@ from app.integrations.api.session import ExperimentalApiSession
 from app.integrations.api.token_store import ApiTokenStore
 from app.replica import expedition_items_view, proposals_view
 from app.services.app_logging import get_logger
+from app.services.proposal_number_key import match_key
 
 # Reaproveita os identificadores oficiais definidos no backend (unica fonte
 # de verdade dos codigos de permissao) em vez de duplicar as strings aqui —
@@ -299,7 +300,9 @@ class OfficialProposalApiStorage:
                 limit=2,
                 offset=0,
             )
-        return any(str(row.get("proposta") or "").strip().upper() == normalized for row in rows)
+        # A API acha por chave (`CP 5301` == `cp05301`); aqui so a propria chave conta, parcial `CP5301-1` nao.
+        key = match_key(normalized)
+        return any(match_key(row.get("proposta")) == key for row in rows)
 
     def list_production_proposals(self, **filters) -> list[dict[str, Any]]:
         return self.list_production_proposals_page(**filters)["items"]

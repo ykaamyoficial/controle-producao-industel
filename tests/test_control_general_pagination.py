@@ -178,6 +178,11 @@ class ControlGeneralPageServiceTests(unittest.TestCase):
         result = self.service.control_general_page({"text": "alfa"})
         self.assertEqual([row["id"] for row in result["items"]], [1])
 
+    def test_local_text_filter_keeps_what_the_api_found_by_number_key(self):
+        self.payload = {"items": [{"id": 1, "proposta": "CP 05252", "cliente": "Alfa"}, {"id": 2, "proposta": "CP 07777", "cliente": "Beta"}], "total": 2}
+        for typed in ("CP5252", "5252", "cp-05252"):
+            self.assertEqual([row["id"] for row in self.service.control_general_page({"text": typed})["items"]], [1], typed)
+
     def test_same_request_within_two_seconds_is_served_from_cache(self):
         self.service.control_general_page({"text": "x"}, page=0)
         self.service.control_general_page({"text": "x"}, page=0)

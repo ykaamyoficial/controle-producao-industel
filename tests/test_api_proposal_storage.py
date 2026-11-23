@@ -317,6 +317,13 @@ class ApiProposalStorageTests(unittest.TestCase):
             offset=0,
         )
 
+    def test_proposal_exists_compares_by_canonical_key(self):
+        storage = OfficialProposalApiStorage.__new__(OfficialProposalApiStorage)
+        storage.list_proposals = MagicMock(return_value=[{"proposta": "CP 05301"}])
+        self.assertTrue(storage.proposal_exists("cp5301"))
+        storage.list_proposals = MagicMock(return_value=[{"proposta": "CP 05301-1"}, {"proposta": "CP 53010"}])
+        self.assertFalse(storage.proposal_exists("cp5301"))
+
     def test_official_schema_rejects_financial_import_metadata(self):
         payload = {
             "proposal_number": "CP05301",

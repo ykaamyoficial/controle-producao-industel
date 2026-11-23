@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 from app.ui.components.detail_widgets import clear_panel, kv_grid, make_panel
 from app.ui.components.dialog_shell import info_notice
 from app.ui.components.status_badge import area_badge
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.remanagement_wizard.base import WizardPage
 from app.ui.styles import area_color
 from app.ui.theme_tokens import active_tokens
@@ -112,7 +113,7 @@ class DestinationPage(WizardPage):
             return list(self._rows)
         return [
             row for row in self._rows
-            if needle in str(row.get("proposta") or "").upper()
+            if proposal_number_matches(needle, row.get("proposta"))
             or needle in str(row.get("cliente") or "").upper()
             or needle in str(row.get("obra_site") or "").upper()
         ]

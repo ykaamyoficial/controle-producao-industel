@@ -131,6 +131,16 @@ class ExpeditionItemsViewTests(_Case):
             with self.subTest(needle=needle):
                 self.assertEqual(self._ids(search=needle), expected)
 
+    def test_search_finds_the_proposal_by_the_canonical_number_key(self):
+        self._load(
+            [_proposal(1, "CP 05252"), _proposal(2, "CP 52520")],
+            [_item(11, "1"), _item(12, "1")],
+            [_exp(21, 1, 11), _exp(22, 2, 12)],
+        )
+        for needle, expected in (("CP5252", [21]), ("cp-05252", [21]), ("cp 5252", [21, 22]), ("5252", [21, 22])):
+            with self.subTest(needle=needle):
+                self.assertEqual(sorted(self._ids(search=needle)), expected)
+
     def test_search_finds_the_proposal_by_an_active_invoice_number(self):
         self._load(
             [_proposal(1, "CP-1"), _proposal(2, "CP-2")], [_item(11, "1"), _item(12, "1")], [_exp(21, 1, 11), _exp(22, 2, 12)],

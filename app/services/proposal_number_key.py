@@ -33,3 +33,29 @@ def canonical_proposal_key(text: str | None) -> str:
 def match_key(text: str | None) -> str:
     """A canonica; sem digito ela e vazia e cai no texto sem espacos em minusculas (igual a API)."""
     return canonical_proposal_key(text) or re.sub(r"\s+", "", text or "").lower()
+
+
+# Espelho de `_NUMBER_SHAPE` da API (number_lookup.py): so entrada que PARECE um numero inteiro vira chave.
+_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\-]*[0-9]+(?:-[0-9]+)?$")
+
+
+def typed_number_key(text: str | None) -> str:
+    stripped = (text or "").strip()
+    return canonical_proposal_key(stripped) if _NUMBER_SHAPE.match(stripped) else ""
+
+
+def looks_like_number(text: str | None) -> bool:
+    return bool(typed_number_key(text))
+
+
+def number_search_matches(text: str | None, proposal_number: str | None) -> bool:
+    """Espelho de `number_search_matches` da API: chave igual OU parcial dela (`CP5252` acha `CP5252-1`)."""
+    key = typed_number_key(text)
+    other = canonical_proposal_key(proposal_number)
+    return bool(key) and bool(other) and (other == key or other.startswith(f"{key}-"))
+
+
+def proposal_number_matches(text: str | None, proposal_number: str | None) -> bool:
+    """Busca livre pelo numero (D3), como a API: trecho do numero original (sem caixa) OU a chave."""
+    needle = (text or "").strip().lower()
+    return bool(needle) and (needle in (proposal_number or "").lower() or number_search_matches(needle, proposal_number))

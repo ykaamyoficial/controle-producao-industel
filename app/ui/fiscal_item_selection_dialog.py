@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QAbstractItemView, QDialog, QLabel, QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 
 from app.services.app_logging import get_logger
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.components.dialog_shell import StepIndicator, dialog_footer, dialog_header
 from app.ui.components.modern_button import ModernButton
 from app.ui.dialog_utils import apply_large_dialog_geometry, style_dialog_from_parent
@@ -286,7 +287,7 @@ class FiscalItemSelectionDialog(QDialog):
         text = self.search.text().strip().casefold()
         for index, group in enumerate(self.groups):
             parent = self.tree.topLevelItem(index)
-            group_match = not text or text in f"{group['proposal']} {group['client']}".casefold()
+            group_match = not text or text in f"{group['proposal']} {group['client']}".casefold() or proposal_number_matches(text, group['proposal'])
             visible_children = 0
             for child_index in range(parent.childCount()):
                 child = parent.child(child_index)

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from app.services.proposal_number_key import proposal_number_matches
 from app.services.remanagement_allocation import AllocationCandidate, suggest_allocation
 from app.services.remanagement_flow_state import (
     RemanagementItemAllocation, RemanagementItemAvailability, RemanagementSourceAllocation,
@@ -282,7 +283,7 @@ class SourcesPage(WizardPage):
         needle = self.sources_search.text().strip().upper()
         sources = [
             source for source in self._sources.values()
-            if not needle or needle in source.number.upper() or needle in source.client.upper() or needle in source.site.upper()
+            if not needle or proposal_number_matches(needle, source.number) or needle in source.client.upper() or needle in source.site.upper()
         ]
         return sorted(sources, key=lambda s: (-s.covered_items, -s.total_available(), s.number))
 

@@ -4,7 +4,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from app.services.proposal_number_key import canonical_proposal_key, match_key
+from app.services.proposal_number_key import canonical_proposal_key, match_key, number_search_matches, proposal_number_matches
 
 API_TEST = Path(__file__).resolve().parents[1] / "api" / "tests" / "test_proposal_number_key.py"
 
@@ -62,6 +62,23 @@ class ProposalNumberKeyParityTests(unittest.TestCase):
         self.assertEqual(match_key("cp 05252"), "CP5252")
         self.assertEqual(match_key("Sem  Numero"), "semnumero")
         self.assertEqual(match_key(None), "")
+
+    def test_number_search_matches_twin_of_the_api(self):
+        # Mesmos casos de NumberSearchPureTests.test_gemeo_python (api/tests/test_proposal_number_search_integration.py).
+        for typed, number, expected in (
+            ("cp5252", "CP 05252", True), ("5252", "CP 05252-1", True), ("5252", "CP 52520", False), ("CP5252", "CP 52520", False),
+            ("cliente", "CP 05252", False), ("CP 5252 obra", "CP 05252", False), (None, "CP 05252", False), ("5252", None, False),
+        ):
+            with self.subTest(typed=typed, number=number):
+                self.assertEqual(number_search_matches(typed, number), expected)
+
+    def test_proposal_number_matches_is_substring_or_key(self):
+        self.assertTrue(proposal_number_matches("525", "CP 05252"))
+        self.assertTrue(proposal_number_matches("CP5252", "CP 05252"))
+        self.assertTrue(proposal_number_matches("cp 05252", "CP 05252-1"))
+        self.assertFalse(proposal_number_matches("CP5252", "CP 52520"))
+        self.assertTrue(proposal_number_matches("5252", "CP 52520"))
+        self.assertFalse(proposal_number_matches("", "CP 05252"))
 
 
 if __name__ == "__main__":

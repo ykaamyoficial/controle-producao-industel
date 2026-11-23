@@ -45,6 +45,7 @@ from app.ui.components.status_badge import StatusBadge
 from app.ui.date_edit_dialog import DateEditDialog
 from app.ui.date_warnings import handle_date_warning
 from app.ui.dialog_utils import style_dialog_from_parent
+from app.services.proposal_number_key import number_search_matches
 from app.ui.inspection_dialogs import _read_only_table, days_text, fit_to_screen, format_date, format_moment, scrolled
 from app.ui.logistics_progress import RecordLogProgressDialog
 from app.ui.styles import STATUS_BADGE_COLORS, _contrast_text, _is_dark
@@ -871,7 +872,7 @@ class NewLogDialog(QDialog):
                 p["id"]
                 for p in self._eligible
                 if (not checked or (p.get("state") or None) == (locked or None))
-                and (not needle or needle in " ".join(str(p.get(k) or "") for k in ("proposal_number", "customer_name", "pd_code", "project_name", "state")).lower())
+                and (not needle or needle in " ".join(str(p.get(k) or "") for k in ("proposal_number", "customer_name", "pd_code", "project_name", "state")).lower() or number_search_matches(needle, p.get("proposal_number")))
             }
         )
 

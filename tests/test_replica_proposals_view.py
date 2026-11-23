@@ -59,6 +59,16 @@ class ProposalsViewTests(_Case):
             },
         )
 
+    def test_number_search_also_by_canonical_key(self):
+        self._load([_proposal(1, "CP 05252"), _proposal(2, "CP 52520"), _proposal(3, "CP 07777", customer_name="Acme")])
+        for variant in ("CP5252", "5252", "cp 5252", "cp-05252"):
+            with self.subTest(variant=variant):
+                self.assertIn(1, self._ids(search=variant))
+                self.assertIn(1, self._ids(proposal_number=variant))
+        self.assertNotIn(2, self._ids(search="cp-05252"))
+        self.assertEqual(self._ids(search="CP5252"), [1])
+        self.assertEqual(self._ids(search="acme"), [3])
+
     def test_partials_follow_the_api_rule_and_order(self):
         def item(item_id, proposal_id, **extra):
             return {"id": item_id, "proposal_id": proposal_id, "active": True, **extra}

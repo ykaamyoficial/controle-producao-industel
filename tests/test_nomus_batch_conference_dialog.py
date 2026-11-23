@@ -119,6 +119,15 @@ class NomusBatchConferenceDialogTests(unittest.TestCase):
         finally:
             dialog.close()
 
+    def test_find_row_matches_by_canonical_key(self):
+        dialog = self._dialog(_batch_with_mixed_states())
+        try:
+            self.assertEqual(dialog.model.find_row("cp 5302"), 1)
+            self.assertEqual(dialog.model.find_row("5301"), 0)
+            self.assertIsNone(dialog.model.find_row("CP 9999"))
+        finally:
+            dialog.close()
+
     def _dialog(self, batch, storage=None):
         storage = storage or FakeStorage()
         return NomusBatchConferenceDialog(

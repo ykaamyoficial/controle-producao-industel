@@ -10,6 +10,7 @@ from urllib.parse import urlparse, urlunparse
 from app.integrations.api.exceptions import ApiBusinessError
 from app.services.api_proposal_storage import STOCK_DEDUCTION_STATUSES, OfficialProposalApiStorage, api_permission_level, user_message_for_api_error
 from app.services.api_reports import ApiExecutiveDashboardService, ApiOperationalReportsService
+from app.services.proposal_number_key import proposal_number_matches
 from app.services.remanagement_badges import decorate_rows as decorate_remanagement_rows, index_badges as index_remanagement_badges, situation_label
 from app.services.status_sorting import sort_fiscal_rows, sort_process_rows
 from app import edition
@@ -690,7 +691,7 @@ class BackendService:
         rows = [row for row in payload.get("items", []) if not row.get('parent_proposal_id')]
         needle = text.upper()
         if needle:
-            rows = [row for row in rows if needle in (row.get('proposta') or '').upper() or needle in (row.get('cliente') or '').upper() or needle in (row.get('obra_site') or '').upper() or (needle in (row.get('lote') or '').upper())]
+            rows = [row for row in rows if proposal_number_matches(text, row.get('proposta')) or needle in (row.get('cliente') or '').upper() or needle in (row.get('obra_site') or '').upper() or (needle in (row.get('lote') or '').upper())]
         total = payload.get("total")
         return {"items": rows, "total": int(total) if total is not None else len(rows), "page": page, "page_size": page_size}
 
@@ -722,7 +723,7 @@ class BackendService:
                 rows = [row for row in rows if not row.get('parent_proposal_id')]
                 text = (filters.get('text') or '').upper()
                 if text:
-                    rows = [row for row in rows if text in (row.get('proposta') or '').upper() or text in (row.get('cliente') or '').upper() or text in (row.get('obra_site') or '').upper() or (text in (row.get('lote') or '').upper())]
+                    rows = [row for row in rows if proposal_number_matches(text, row.get('proposta')) or text in (row.get('cliente') or '').upper() or text in (row.get('obra_site') or '').upper() or (text in (row.get('lote') or '').upper())]
                 return rows
             except Exception as exc:
                 raise AppError(user_message_for_api_error(exc)) from exc

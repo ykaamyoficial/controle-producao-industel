@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from app.services.app_logging import get_logger
 from app.services.backend_adapter import VersionConflictError
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.background_worker import start_worker
 from app.ui.components.dialog_shell import StepIndicator, dialog_footer, dialog_header
 from app.ui.components.modern_button import ModernButton
@@ -822,7 +823,7 @@ class FlowReviewDialog(QDialog):
         visible_groups: dict[int, bool] = {}
         for proposal, item, tree_item in self._rows:
             haystack = " ".join([proposal.proposal_number, proposal.customer_name, item.codigo, item.descricao, item.numero_item]).lower()
-            matches_text = not text or text in haystack
+            matches_text = not text or text in haystack or proposal_number_matches(text, proposal.proposal_number)
             matches_quick = self._row_matches_quick_filter(proposal, item, quick_key)
             visible = matches_text and matches_quick
             tree_item.setHidden(not visible)

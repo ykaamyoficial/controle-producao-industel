@@ -40,6 +40,7 @@ from app.services.nomus_batch_persistence import (
 from app.services.nomus_import_metrics import NomusImportMetricsCollector, NomusImportMetricsSnapshot
 from app.ui.components.detail_widgets import CountTabWidget
 from app.ui.components.dialog_shell import dialog_footer, dialog_header
+from app.services.proposal_number_key import match_key
 from app.ui.components.modern_button import ModernButton
 from app.ui.dialog_utils import apply_large_dialog_geometry, style_dialog_from_parent
 from app.ui.nomus_batch_persistence_worker import NomusBatchPersistenceWorker
@@ -177,9 +178,9 @@ class NomusBatchConferenceTableModel(QAbstractTableModel):
         self.selection_changed.emit()
 
     def find_row(self, proposal_number: str) -> int | None:
-        normalized = str(proposal_number or "").strip().upper()
+        key = match_key(proposal_number)
         for index, row in enumerate(self.rows):
-            if row.proposal_number.strip().upper() == normalized:
+            if match_key(row.proposal_number) == key:
                 return index
         return None
 

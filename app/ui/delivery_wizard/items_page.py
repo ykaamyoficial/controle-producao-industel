@@ -5,6 +5,7 @@ from decimal import Decimal
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLineEdit, QTreeWidget, QTreeWidgetItem
 
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.components.detail_widgets import make_panel, stat_block
 from app.ui.components.modern_button import ModernButton
 from app.ui.delivery_wizard.state import item_id_of, load_groups
@@ -187,7 +188,7 @@ class ItemsPage(WizardPage):
             top = self.tree.topLevelItem(index)
             if top is None:
                 continue
-            group_match = not text or text in f"{group['proposal']} {group['client']}".casefold()
+            group_match = not text or text in f"{group['proposal']} {group['client']}".casefold() or proposal_number_matches(text, group['proposal'])
             visible = 0
             for child_index in range(top.childCount()):
                 child = top.child(child_index)

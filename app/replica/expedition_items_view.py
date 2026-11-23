@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.replica.replica_db import ReplicaDatabase
+from app.services.proposal_number_key import number_search_matches
 
 REQUIRED_ENTITIES = ("proposals", "proposal_items", "expedition_items")
 # A busca tambem olha o numero das NFs da proposta.
@@ -153,7 +154,7 @@ def list_expedition_items(database: ReplicaDatabase, **filters: Any) -> dict[str
                 proposal.get("project_name") or "", proposal.get("lot") or "",
             ]).lower()
             item_text = " ".join([proposal_item.get("product_code") or "", proposal_item.get("description") or ""]).lower()
-            return needle in proposal_text or needle in item_text or int(row["proposal_id"]) in by_invoice
+            return needle in proposal_text or needle in item_text or number_search_matches(needle, proposal.get("proposal_number")) or int(row["proposal_id"]) in by_invoice
 
         selected = [row for row in selected if matches(row)]
 

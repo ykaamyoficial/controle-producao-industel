@@ -18,6 +18,7 @@ from typing import Any
 
 from app.replica.replica_db import ReplicaDatabase
 from app.replica.view_common import api_datetime
+from app.services.proposal_number_key import number_search_matches
 
 # proposal_items: a lista traz as parciais ativas, e so conta a filha que tem item ativo (como a API).
 REQUIRED_ENTITIES = ("proposals", "proposal_items")
@@ -139,7 +140,7 @@ def list_proposals(database: ReplicaDatabase, **filters: Any) -> dict[str, Any]:
 
     if filters.get("proposal_number"):
         match = _ilike(filters["proposal_number"])
-        rows = [row for row in rows if match(row.get("proposal_number"))]
+        rows = [row for row in rows if match(row.get("proposal_number")) or number_search_matches(filters["proposal_number"], row.get("proposal_number"))]
     if filters.get("customer"):
         match = _ilike(filters["customer"])
         rows = [row for row in rows if match(row.get("customer_name"))]
@@ -171,6 +172,7 @@ def list_proposals(database: ReplicaDatabase, **filters: Any) -> dict[str, Any]:
             row
             for row in rows
             if needle in " ".join([row.get("proposal_number") or "", row.get("customer_name") or "", row.get("project_name") or "", row.get("lot") or ""]).lower()
+            or number_search_matches(needle, row.get("proposal_number"))
         ]
 
     column, is_datetime = _SORTABLE[filters.get("sort_by") or "updated_at"]
