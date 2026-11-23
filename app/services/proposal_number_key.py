@@ -36,7 +36,7 @@ def match_key(text: str | None) -> str:
 
 
 # Espelho de `_NUMBER_SHAPE` da API (number_lookup.py): so entrada que PARECE um numero inteiro vira chave.
-_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\-]*[0-9]+(?:-[0-9]+)?$")
+_NUMBER_SHAPE = re.compile(r"^[A-Za-z]*[\s._/\\-]*[0-9]+(?:-[0-9]+)?$")
 
 
 def typed_number_key(text: str | None) -> str:

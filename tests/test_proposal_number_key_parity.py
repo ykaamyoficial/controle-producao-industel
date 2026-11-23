@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import ast
+import re
 import unittest
 from pathlib import Path
 
-from app.services.proposal_number_key import canonical_proposal_key, match_key, number_search_matches, proposal_number_matches
+from app.services.proposal_number_key import _NUMBER_SHAPE, canonical_proposal_key, match_key, number_search_matches, proposal_number_matches, typed_number_key
 
 API_TEST = Path(__file__).resolve().parents[1] / "api" / "tests" / "test_proposal_number_key.py"
+API_LOOKUP = Path(__file__).resolve().parents[1] / "api" / "app" / "modules" / "proposals" / "number_lookup.py"
 
 # Copia literal (o Desktop nao importa a API): vale mesmo sem o arquivo da API.
 LITERAL_CASES = [
@@ -57,6 +59,27 @@ class ProposalNumberKeyParityTests(unittest.TestCase):
         for raw, expected in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(canonical_proposal_key(raw), expected)
+
+    def test_number_shape_pattern_is_identical_to_the_api(self):
+        if not API_LOOKUP.exists():
+            self.skipTest("api/app nao esta neste pacote")
+        tree = ast.parse(API_LOOKUP.read_text(encoding="utf-8"))
+        api_pattern = None
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_NUMBER_SHAPE" for t in node.targets):
+                call = node.value  # re.compile("padrao")
+                api_pattern = ast.literal_eval(call.args[0])
+        self.assertIsNotNone(api_pattern, "_NUMBER_SHAPE nao encontrada em number_lookup.py")
+        self.assertEqual(_NUMBER_SHAPE.pattern, api_pattern)
+
+    def test_typed_number_key_with_api_cases(self):
+        # Entradas inteiras que parecem numero viram chave; texto livre nao.
+        for typed, expected in (
+            ("CP 5252", "CP5252"), ("cp5252", "CP5252"), ("5252", "CP5252"), ("CP\\05252", "CP5252"),
+            ("CP/05252", "CP5252"), ("CP 05530-1", "CP5530-1"), ("acme 5252", ""), ("lote 3", ""), ("CP 5252 obra", ""), ("", ""), (None, ""),
+        ):
+            with self.subTest(typed=typed):
+                self.assertEqual(typed_number_key(typed), expected)
 
     def test_match_key_falls_back_to_text_without_digits(self):
         self.assertEqual(match_key("cp 05252"), "CP5252")

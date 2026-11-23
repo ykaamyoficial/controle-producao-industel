@@ -985,7 +985,7 @@ class BackendService:
             if not text:
                 return True
             haystack = ' '.join((str(row.get(key) or '') for key in ('proposta', 'cliente', 'obra_site', 'lote', 'carga_galvanizacao'))).upper()
-            return text in haystack
+            return text in haystack or proposal_number_matches(text, row.get('proposta'))
         for row in self.official_proposal_storage.galvanization_load_candidates('', ''):
             normalized = dict(row)
             process_id = int(normalized.get('processo_id') or normalized.get('id') or 0)

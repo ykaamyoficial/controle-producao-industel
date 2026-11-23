@@ -872,6 +872,27 @@ class BackendOfficialProposalTests(unittest.TestCase):
         self.assertEqual(rows[0]['id'], 30)
         self.assertEqual(rows[0]['carga_galvanizacao'], 30)
 
+    def test_galvanization_text_filter_finds_proposal_by_canonical_key(self):
+        class FakeKeyStorage:
+            def galvanization_load_candidates(self, proposal='', client=''):
+                return [
+                    {'id': 41, 'processo_id': 41, 'proposta': 'CP 05252', 'cliente': 'ACME', 'available_quantity': '5', 'status_galvanizacao': 'AGUARDANDO_ENVIO'},
+                    {'id': 42, 'processo_id': 42, 'proposta': 'CP 99999', 'cliente': 'ACME', 'available_quantity': '5', 'status_galvanizacao': 'AGUARDANDO_ENVIO'},
+                ]
+
+            def galvanization_loads(self):
+                return []
+
+            def galvanization_load_items(self, load_id):
+                return []
+
+        service = BackendService.__new__(BackendService)
+        service.official_proposal_storage = FakeKeyStorage()
+
+        for typed in ('CP5252', 'cp 5252', 'CP-5252'):
+            with self.subTest(typed=typed):
+                self.assertEqual([row['id'] for row in service._official_galvanization_rows({'text': typed})], [41])
+
     def test_official_galvanization_actions_respect_edit_permission(self):
         service, _storage = official_service()
         service.can_edit = lambda _area: False
