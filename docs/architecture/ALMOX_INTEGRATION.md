@@ -56,8 +56,15 @@ Propostas parciais (`is_partial`) ficam de fora: o pai já está na demanda. A r
   tem a proposta, `NAO_LIBERADA` se ainda não foi liberada.
 
 ```json
-{"gerado_em": "...", "items": [{"numero_proposta_nomus": "CP 05637", "estado": "LIBERADA", "atualizado_em": "..."}]}
+{"gerado_em": "...", "items": [{"numero_proposta_nomus": "CP 05637", "numero_oficial": "CP 05637", "estado": "LIBERADA", "atualizado_em": "..."}]}
 ```
+
+O número casa pela chave canônica (`CP 5637`, `cp05637` e `5637` são a mesma proposta) e a resposta traz **um
+item por número pedido**: `numero_proposta_nomus` repete o número como foi pedido (contrato anterior) e
+`numero_oficial` (campo aditivo) é o número gravado na proposta achada, ou `null` quando `DESCONHECIDA`. Pedidos
+de mesma chave viram um item só (vale o primeiro). Se a chave casa com mais de uma proposta (duplicata antiga),
+vale a de texto idêntico ao pedido; sem ela, `DESCONHECIDA`. Na consulta por `estado`, `numero_oficial` é igual a
+`numero_proposta_nomus`.
 
 Sem permissão de usuário: quem chama é o outro sistema, autenticado pela assinatura. O caminho
 `/api/v1/integrations/almox` é isento da checagem de versão do cliente Desktop.
