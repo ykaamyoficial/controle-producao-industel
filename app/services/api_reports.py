@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.services.api_proposal_storage import OfficialProposalApiStorage
+from app.services.proposal_number_key import proposal_number_matches
 
 
 ACTIVE_PRODUCTION = {"NAO_INICIADO", "ITEM_PENDENTE_FABRICACAO", "INICIADO", "PARADO", "FINALIZADO_PARCIAL"}
@@ -157,7 +158,8 @@ class ApiOperationalReportsService:
         for filter_key, row_keys in checks:
             needle = _norm(filters.get(filter_key))
             if needle:
-                result = [row for row in result if any(needle in _norm(row.get(key)) for key in row_keys)]
+                hit = _filter_hit(filter_key)
+                result = [row for row in result if any(hit(needle, row.get(key)) for key in row_keys)]
         return result
 
 
@@ -258,6 +260,11 @@ def _norm(value: Any) -> str:
     return str(value or "").strip().upper()
 
 
+def _filter_hit(filter_key: str):
+    """Proposta casa por trecho OU chave canonica (CP5252 acha CP 05252); os demais filtros por trecho."""
+    return proposal_number_matches if filter_key == "proposta" else (lambda needle, value: needle in _norm(value))
+
+
 def _as_float(value: Any) -> float:
     try:
         return float(str(value or "0").replace(",", "."))
@@ -283,7 +290,8 @@ def _filter_dashboard_proposals(rows: list[dict[str, Any]], filters: dict[str, A
     for filter_key, row_key in checks:
         needle = _norm(filters.get(filter_key))
         if needle:
-            result = [row for row in result if needle in _norm(row.get(row_key))]
+            hit = _filter_hit(filter_key)
+            result = [row for row in result if hit(needle, row.get(row_key))]
     area = _norm(filters.get("area"))
     if area:
         result = [row for row in result if area in _norm(row.get("localizacao_atual")) or area in _norm(row.get("status_geral"))]

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from app.services.proposal_number_key import match_key
 from app.ui.components.dialog_shell import dialog_footer, dialog_header
 from app.ui.components.modern_button import ModernButton
 from app.ui.dialog_utils import apply_large_dialog_geometry, style_dialog_from_parent
@@ -377,7 +378,7 @@ class ProcessFormDialog(QDialog):
             incoming[target] = value
             current = self.fields[target].text().strip()
             if current:
-                if target == "proposta" and current.upper() == value.upper():
+                if target == "proposta" and match_key(current) == match_key(value):
                     conflicts.append(f"Proposta ja preenchida com o mesmo numero: {current}")
                 elif current != value:
                     conflicts.append(f"{target.replace('_', ' ').title()}: '{current}' sera substituido por '{value}'")

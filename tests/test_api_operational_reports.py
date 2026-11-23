@@ -162,6 +162,16 @@ class RemanagementReportTests(unittest.TestCase):
         self.assertEqual(cards["Peso remanejado"], 25)
 
 
+class ProposalFilterByKeyTests(unittest.TestCase):
+    def test_proposta_filter_matches_by_canonical_key(self):
+        storage = FakeOperationalStorage(production=[
+            {"status_producao": "INICIADO", "proposta": "CP 05252", "cliente": "X"},
+            {"status_producao": "INICIADO", "proposta": "CP 52520", "cliente": "Y"},
+        ])
+        rows = ApiOperationalReportsService(storage).production({"proposta": "CP5252"})["linhas"]
+        self.assertEqual([row["proposta"] for row in rows], ["CP 05252"])
+
+
 class GenerateDispatchTests(unittest.TestCase):
     def test_generate_routes_to_area_specific_report(self):
         storage = FakeOperationalStorage(loads=[{"id": 1, "status": "AGUARDANDO_LIBERACAO"}], load_items={1: []})

@@ -170,6 +170,11 @@ class ApiExecutiveDashboardServiceTests(unittest.TestCase):
         self.assertEqual(len(filtered["alertas"]), 1)
         self.assertEqual(filtered["alertas"][0]["proposta"], "CP1")
 
+    def test_proposta_filter_matches_by_canonical_key(self):
+        filtered = self.service.generate({"proposta": "cp 1"})  # CP1 pela chave, sem ser trecho de "CP1"
+        self.assertEqual([row["cliente"] for row in filtered["rankings"]["clientes_por_volume"]], ["Cliente A"])
+        self.assertEqual(len(filtered["alertas"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

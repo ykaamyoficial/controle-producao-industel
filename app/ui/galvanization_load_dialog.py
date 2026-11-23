@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.components.modern_button import ModernButton
 from app.ui.background_worker import start_worker
 from app.ui.components.detail_widgets import CountTabWidget, make_panel, note_box, value_label
@@ -1671,17 +1672,20 @@ class GalvanizationLoadManagerDialog(QDialog):
                     row.get("data_retorno"),
                 )
             ).lower()
+            proposal_hit = False
             if search:
                 try:
+                    load_items = list(self.service.galvanization_load_items(int(row.get("id") or 0)))
                     proposal_text = " ".join(
                         str(value or "")
-                        for item in self.service.galvanization_load_items(int(row.get("id") or 0))
+                        for item in load_items
                         for value in (item.get("proposta"), item.get("cliente"))
                     ).lower()
                     load_text = f"{load_text} {proposal_text}"
+                    proposal_hit = any(proposal_number_matches(search, item.get("proposta")) for item in load_items)
                 except Exception:
                     pass
-            if search and search not in load_text:
+            if search and search not in load_text and not proposal_hit:
                 continue
             if driver and driver not in str(row.get("motorista") or "").lower():
                 continue

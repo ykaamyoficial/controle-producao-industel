@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.services.app_logging import get_logger
+from app.services.proposal_number_key import proposal_number_matches
 from app.ui.background_worker import start_worker
 from app.ui.components.kpi_card import KpiCard
 from app.ui.components.modern_button import ModernButton
@@ -350,7 +351,7 @@ class LoadItemsTab(_DataTab):
                 str(item.get(key) or "")
                 for key in ("proposta", "codigo_produto", "numero_item", "descricao")
             ).casefold()
-            if needle and needle not in haystack:
+            if needle and needle not in haystack and not proposal_number_matches(needle, item.get("proposta")):
                 continue
             rows.append(
                 [

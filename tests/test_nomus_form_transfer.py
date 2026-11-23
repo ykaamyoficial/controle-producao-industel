@@ -300,6 +300,12 @@ class NomusFormTransferTests(unittest.TestCase):
         )
         self.assertTrue(any("mesmo numero" in conflict for conflict in captured))
 
+    def test_same_proposal_typed_in_another_format_also_warns(self):
+        self.form.fields["proposta"].setText("cp 5228")  # mesma chave de CP05228
+        captured = []
+        self.form.apply_import_data(reviewed_data(), confirm_overwrite=lambda conflicts: captured.extend(conflicts) or False)
+        self.assertTrue(any("mesmo numero" in conflict for conflict in captured))
+
     def test_financial_fields_are_never_transferred(self):
         data = reviewed_data()
         data.update(

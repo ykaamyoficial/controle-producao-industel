@@ -243,6 +243,8 @@ class GalvanizationLoadDetailsDialogTests(unittest.TestCase):
         self.assertEqual(dialog.items_tab.table.item(0, 8).text(), "0 kg")
         dialog.items_tab.search.setText("CP00102")
         self.assertEqual(dialog.items_tab.table.rowCount(), 1)
+        dialog.items_tab.search.setText("CP 102")  # pela chave canonica, nao so por trecho
+        self.assertEqual(dialog.items_tab.table.rowCount(), 1)
         dialog.items_tab.search.setText("inexistente")
         self.assertEqual(dialog.items_tab.table.rowCount(), 0)
         self.assertFalse(dialog.items_tab.empty.isHidden())
@@ -360,6 +362,22 @@ class GalvanizationLoadsNavigationTests(unittest.TestCase):
         page._open_details_from_index(QModelIndex())
 
         self.assertEqual(opened, [4, 9])
+
+
+class LoadManagerSearchTests(unittest.TestCase):
+    def test_search_by_proposal_key_finds_the_load(self):
+        from types import SimpleNamespace
+
+        from app.ui.galvanization_load_dialog import GalvanizationLoadManagerDialog
+
+        field = lambda text: SimpleNamespace(text=lambda: text)  # noqa: E731
+        fake = SimpleNamespace(
+            load_search=field("CP 102"), load_driver=field(""), load_start=field(""), load_end=field(""),
+            load_status=SimpleNamespace(currentData=lambda: ""),
+            service=SimpleNamespace(galvanization_load_items=lambda load_id: [{"proposta": "CP00102" if load_id == 1 else "CP00999", "cliente": "X"}]),
+        )
+        rows = [{"id": 1, "status": "A"}, {"id": 2, "status": "A"}]
+        self.assertEqual([row["id"] for row in GalvanizationLoadManagerDialog._filtered_loads(fake, rows)], [1])
 
 
 if __name__ == "__main__":
