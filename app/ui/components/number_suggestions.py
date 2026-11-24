@@ -65,13 +65,19 @@ class NumberSuggestionsBar(QWidget):
             return
         owner, service, text, on_pick = self._pending
         token = self._token
+        asked = self._asked
         start_worker(
             owner,
             lambda: service.number_suggestions(text),
             lambda numbers: self._arrived(token, numbers, on_pick),
-            lambda _exc: setattr(self, "_asked", None),  # falhou: o proximo pedido do mesmo texto tenta de novo
+            lambda _exc: self._failed(asked),
             operation_name="number_suggestions",
         )
+
+    def _failed(self, asked: tuple[str, object] | None) -> None:
+        """Falhou: o proximo pedido do mesmo texto tenta de novo, a menos que ja haja um pedido mais novo."""
+        if self._asked is asked:
+            self._asked = None
 
     def _arrived(self, token: int, numbers, on_pick: Callable[[str], None]) -> None:
         if token == self._token:

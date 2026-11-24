@@ -131,6 +131,24 @@ class NumberSuggestionsBarTests(_Qt):
         empty.suggest_numbers(empty, service, "CP 5259", self.picked.append)
         self.assertTrue(bar._timer.isActive())  # tentativa nova
 
+    def test_late_failure_of_an_old_request_does_not_reset_the_newer_one(self):
+        empty, bar = self._empty()
+        service = Suggesting()
+        errors = []
+        with patch.object(bar_module, "start_worker", lambda _o, _op, _ok, on_error, **_k: errors.append(on_error)):
+            empty.suggest_numbers(empty, service, "CP 5259", self.picked.append)
+            bar._timer.stop()
+            bar._fire()  # pedido velho em voo
+            empty.suggest_numbers(empty, service, "CP 5260", self.picked.append)  # texto mudou
+            errors[0](RuntimeError("tarde"))
+            self.assertEqual(bar._asked, ("CP 5260", service))  # a falha atrasada nao zera o pedido novo
+            empty.suggest_numbers(empty, service, "CP 5260", self.picked.append)
+            self.assertTrue(bar._timer.isActive() and bar._pending is not None)  # segue agendado uma vez, sem repetir
+            bar._timer.stop()
+            bar._fire()
+            errors[1](RuntimeError("falhou"))
+            self.assertIsNone(bar._asked)  # falha do pedido corrente libera nova tentativa
+
     def test_stale_answer_is_discarded_and_at_most_five_are_shown(self):
         empty, bar = self._empty()
         empty.suggest_numbers(empty, Suggesting(numbers=[f"CP 0{n}" for n in range(5260, 5268)]), "CP 5259", self.picked.append)
