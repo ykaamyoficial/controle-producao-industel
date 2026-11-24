@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from sqlalchemy import ColumnElement, false, func, or_, select, text
+from sqlalchemy import ColumnElement, false, func, or_, select
+from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core import error_codes
@@ -128,7 +129,7 @@ async def ensure_number_not_duplicate(session: AsyncSession, number: str, *, exc
     """
     key = match_key(number)
     if key:
-        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=key))
+        await session.execute(sql_text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=key))
     stmt = (
         select(Proposal.id, Proposal.proposal_number)
         .where(number_match_clause([number]), Proposal.active.is_(True), operational_clause())

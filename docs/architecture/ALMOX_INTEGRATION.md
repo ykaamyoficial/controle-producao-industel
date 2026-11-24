@@ -61,9 +61,9 @@ Propostas parciais (`is_partial`) ficam de fora: o pai já está na demanda. A r
 
 O número casa pela chave canônica (`CP 5637`, `cp05637` e `5637` são a mesma proposta) e a resposta traz **um
 item por número pedido**: `numero_proposta_nomus` repete o número como foi pedido (contrato anterior) e
-`numero_oficial` (campo aditivo) é o número gravado na proposta achada, ou `null` quando `DESCONHECIDA`. Pedidos
-de mesma chave viram um item só (vale o primeiro). Se a chave casa com mais de uma proposta (duplicata antiga),
-vale a de texto idêntico ao pedido; sem ela, `DESCONHECIDA`. Na consulta por `estado`, `numero_oficial` é igual a
+`numero_oficial` (campo aditivo) é o número gravado na proposta achada, ou `null` quando `DESCONHECIDA`. Só o
+mesmo texto pedido de novo (sem caixa nem espaços nas pontas) vira um item só; `CP 5530` e `CP05530` são dois itens. Se a chave casa com mais de uma proposta (duplicata antiga),
+vale a viva sobre a cancelada e, ainda empatadas, a de texto idêntico ao pedido; sem uma só vencedora, `DESCONHECIDA`. Na consulta por `estado`, `numero_oficial` é igual a
 `numero_proposta_nomus`.
 
 Sem permissão de usuário: quem chama é o outro sistema, autenticado pela assinatura. O caminho

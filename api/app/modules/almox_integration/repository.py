@@ -11,7 +11,7 @@ from api.app.modules.almox_integration.state import ESTADOS, LIBERADA, RETIRADA,
 from api.app.modules.proposals.domain import INITIAL_STATUS
 from api.app.modules.proposals.models import Proposal
 from api.app.modules.proposals.number_key import match_key
-from api.app.modules.proposals.number_lookup import number_match_clause, row_match_key
+from api.app.modules.proposals.number_lookup import number_match_clause, resolve_candidates, row_match_key
 
 LIMITE_RESULTADOS = 5000
 #: Resposta para um número pedido que a produção não conhece, ou que ainda não foi liberado.
@@ -54,15 +54,16 @@ async def listar_estados(
 
 
 async def _por_numeros(session: AsyncSession, numeros: list[str]) -> list[dict[str, Any]]:
-    """Estado por numero pedido, casando pela chave canonica (`CP 5252` == `cp05252`) e uma vez por chave.
+    """Estado por numero pedido, casando pela chave canonica (`CP 5252` == `cp05252`).
 
-    Chave que casa com mais de uma proposta (duplicata antiga): vale a de texto identico ao pedido, se houver;
-    senao ``DESCONHECIDA`` (nunca escolhe a esmo). Um item por numero PEDIDO: ``numero_proposta_nomus`` repete o pedido
-    e ``numero_oficial`` traz o numero da proposta achada (``None`` quando desconhecida)."""
+    Um item por numero PEDIDO (texto repetido, sem caixa/espacos nas pontas, vale uma vez): ``numero_proposta_nomus``
+    repete o pedido e ``numero_oficial`` traz o numero da proposta achada (``None`` quando desconhecida). Chave com
+    mais de uma proposta (duplicata antiga): ``resolve_candidates`` (viva vence cancelada; depois texto identico ao
+    pedido); sem uma unica vencedora, ``DESCONHECIDA`` (nunca escolhe a esmo)."""
     pedidos: dict[str, str] = {}
     for numero in numeros:
         if numero.strip():
-            pedidos.setdefault(match_key(numero), numero)
+            pedidos.setdefault(numero.strip().lower(), numero)
     consulta = select(Proposal).where(
         Proposal.active.is_(True), Proposal.is_partial.is_(False), number_match_clause(pedidos.values()),
     ).order_by(Proposal.id)
@@ -70,10 +71,8 @@ async def _por_numeros(session: AsyncSession, numeros: list[str]) -> list[dict[s
     for p in (await session.scalars(consulta)).all():
         encontradas.setdefault(row_match_key(p), []).append(p)
     itens: list[dict[str, Any]] = []
-    for chave, pedido in pedidos.items():
-        candidatas = encontradas.get(chave, [])
-        if len(candidatas) > 1:
-            candidatas = [p for p in candidatas if p.proposal_number.strip().lower() == pedido.strip().lower()]
+    for pedido in pedidos.values():
+        candidatas = resolve_candidates(encontradas.get(match_key(pedido), []), pedido)
         if len(candidatas) != 1:
             itens.append(
                 {"numero_proposta_nomus": pedido, "numero_oficial": None, "estado": DESCONHECIDA, "atualizado_em": None}

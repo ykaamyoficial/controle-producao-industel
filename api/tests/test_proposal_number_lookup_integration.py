@@ -246,20 +246,25 @@ class ProposalNumberLookupTests(WarehouseApiTestCase):
 
         return asyncio.run(go())
 
-    def test_almox_por_chave_um_item_por_chave_e_duplicata_nao_e_escolhida_a_esmo(self):
+    def test_almox_um_item_por_numero_pedido_e_duplicata_nao_e_escolhida_a_esmo(self):
         self._make("CP 05252")
         self._make("CP 05253", is_cancelled=True)
         items = self._estados(["CP5252", "cp 05252", "5253", "CP 9999", "  "])
         self.assertEqual(
             [(i["numero_proposta_nomus"], i["numero_oficial"], i["estado"]) for i in items],
-            [("CP5252", "CP 05252", "NAO_LIBERADA"), ("5253", "CP 05253", "RETIRADA"), ("CP 9999", None, "DESCONHECIDA")],
+            [("CP5252", "CP 05252", "NAO_LIBERADA"), ("cp 05252", "CP 05252", "NAO_LIBERADA"), ("5253", "CP 05253", "RETIRADA"), ("CP 9999", None, "DESCONHECIDA")],
         )
         self.assertNotIn("numero_consultado", items[0])
         self._make_duplicate("CP 05530", "CP05530")
-        by_number = {i["numero_proposta_nomus"]: i["estado"] for i in self._estados(["CP 5530", "CP05530"])}
-        self.assertEqual(by_number, {"CP 5530": "DESCONHECIDA"})  # mesma chave = um pedido so; ambigua sem texto identico
-        exact = self._estados(["CP05530"])
-        self.assertEqual((exact[0]["numero_proposta_nomus"], exact[0]["numero_oficial"], exact[0]["estado"]), ("CP05530", "CP05530", "NAO_LIBERADA"))
+        both = self._estados(["CP 5530", "CP05530", " cp05530 "])  # o 3o repete o 2o (sem caixa/espacos): um item so
+        self.assertEqual(
+            [(i["numero_proposta_nomus"], i["numero_oficial"], i["estado"]) for i in both],
+            [("CP 5530", None, "DESCONHECIDA"), ("CP05530", "CP05530", "NAO_LIBERADA")],  # cada pedido resolve pelo seu texto
+        )
+        first, second = self._make_duplicate("CP 05540", "CP05540")
+        self._set(first, is_cancelled=True)
+        viva = self._estados(["5540"])  # cancelada + viva: vale a viva
+        self.assertEqual((viva[0]["numero_oficial"], viva[0]["estado"]), ("CP05540", "NAO_LIBERADA"))
 
     # ---- Inspecao ------------------------------------------------------------------------------------
     def test_inspecao_lookup_por_chave_e_duplicata_da_409(self):
