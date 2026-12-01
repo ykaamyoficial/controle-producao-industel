@@ -104,4 +104,11 @@ Suíte completa `api/tests` e suíte do Desktop **não** foram rodadas nesta eta
 
 ## Deploy/VERIFY em produção
 
-A preencher no deploy.
+Deploy da API 0.13.0 em 2026-12-01, autorizado, imagem `local/controle-producao-api:0.13.0` (commit `1302c3d`).
+
+- Antes: `check_migration_checksums.py` e `check_migration_safety.py` OK; `test_release_compose_policy.py` 23 passed. A suíte completa e a do Desktop foram puladas por decisão do dono do projeto.
+- Ensaio local com dump de produção: 0047 para 0048, 418 propostas, 0 chaves vazias, 2 grupos duplicados (CP5530: ids 193 e 212; CP5531: ids 195 e 213).
+- Produção: API parada de 11:57:13 a 11:57:40; revisão `20261123_0048`; 418 propostas, 0 chaves vazias; smoke interno PASS; smoke público (`--skip-auth`) OK; 0 Traceback e 0 ERROR no log logo após a subida.
+- Almox+: integração sem variáveis no `.env` de produção; o código do Almox+ lê só `numero_proposta_nomus`.
+- Dump de rollback: `pre_0.13.0_final_20261201_1157.dump` (SERVIDOR e `backups-producao` neste PC). Imagem 0.12.0 mantida no SERVIDOR.
+- Não feito: smoke autenticado, teste de tela no Desktop, publicação de Desktop novo (produção segue autorizando o 2.10.2).
