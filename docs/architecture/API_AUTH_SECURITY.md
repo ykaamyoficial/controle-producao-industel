@@ -49,7 +49,11 @@ A resposta de credenciais invalidas e generica para evitar enumeracao de usuario
 
 ## Fluxo de Logout
 
-`POST /api/v1/auth/logout` revoga a sessao associada ao refresh token informado. `POST /api/v1/auth/logout-all` revoga todas as sessoes ativas do usuario autenticado.
+`POST /api/v1/auth/logout` revoga a familia da sessao indicada pelo `sid` do token de acesso e tambem a do refresh token, quando informado (so sessoes do proprio usuario). Sem corpo, o `sid` basta. `POST /api/v1/auth/logout-all` revoga todas as sessoes ativas do usuario autenticado.
+
+## Conferencia de Sessao do Token de Acesso
+
+O token de acesso com `sid` so vale enquanto a **familia** daquela sessao tiver ao menos uma linha nao revogada e nao expirada do mesmo usuario (`ensure_session_active` em `api/app/modules/auth/dependencies.py`). Confere-se a familia porque a renovacao revoga a linha antiga e cria outra: o token anterior continua valendo ate vencer. Depois de logout, redefinicao de senha com revogacao, desativacao ou reuso de refresh token, o token de acesso responde 401 `TOKEN_REVOKED` na hora. A mesma conferencia vale no WebSocket (no handshake; uma conexao ja aberta continua ate o token vencer), em `/system/compatibility` e no download de atualizacao. Token sem `sid` nao tem o que conferir.
 
 ## Rotacao e Reutilizacao
 
@@ -88,6 +92,10 @@ Permissoes criadas nesta etapa:
 
 Permissoes funcionais de propostas, producao, galvanizacao, expedicao, almoxarifado e fiscal foram apenas planejadas para etapas futuras.
 
+### Anexo de proposta
+
+Enviar anexo (`POST /api/v1/proposals/{id}/attachments`) exige ao menos uma permissao de escrita: `proposals.update`, `production.update`, `galvanization.update`, `expedition.update` ou `fiscal.register_emission` (superusuario sempre pode). Listar e baixar continuam em `proposals.view`.
+
 ## Sessoes
 
 `auth_sessions` guarda usuario, hash do refresh token, familia do token, expiracao, revogacao, IP e user agent. Alteracao de senha, desativacao e logout podem revogar sessoes.
@@ -120,7 +128,11 @@ No startup a API chama `ensure_default_admin()` (`api/app/modules/auth/bootstrap
 - se o `admin` nao existe e a variavel esta vazia, nao cria e registra um aviso no log, sem valores;
 - a senha nunca vai para o log.
 
-Defina `BOOTSTRAP_ADMIN_PASSWORD` so no `.env` local (fora do git) ou no ambiente do container, com placeholder no `.env.example`. Depois da primeira subida ela pode ser apagada. Hoje `password_must_change` vai na resposta do login e do `/auth/me`, mas nem a API nem o Desktop obrigam a troca: nenhuma rota bloqueia e o Desktop so guarda o valor.
+Defina `BOOTSTRAP_ADMIN_PASSWORD` so no `.env` local (fora do git) ou no ambiente do container, com placeholder no `.env.example`. Depois da primeira subida ela pode ser apagada.
+
+### Troca de senha obrigatoria
+
+A partir da API 0.14.0 o servidor obriga a troca: usuario ativo com `password_must_change` recebe 403 `PASSWORD_CHANGE_REQUIRED` em toda rota autenticada, menos `/api/v1/auth/*`, `/api/v1/users/me` e `/api/v1/users/me/change-password`, e o WebSocket e recusado. Trocar a senha limpa a marca e a mesma sessao volta a funcionar; a redefinicao pelo administrador tambem limpa. O Desktop 2.10.2 nao tem tela propria: abre a janela, mostra erro generico nas telas e a saida e "Alterar senha" no perfil.
 
 ### Criacao manual
 
