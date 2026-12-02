@@ -14,7 +14,17 @@ export function clearSessionTokens() {
   refreshToken = null
 }
 
-async function refreshAccessToken(): Promise<boolean> {
+let pendingRefresh: Promise<boolean> | null = null
+
+// 401 paralelos compartilham uma renovacao: o refresh token so pode ser usado uma vez.
+function refreshAccessToken(): Promise<boolean> {
+  pendingRefresh ??= requestRefresh().finally(() => {
+    pendingRefresh = null
+  })
+  return pendingRefresh
+}
+
+async function requestRefresh(): Promise<boolean> {
   if (!refreshToken) return false
   const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
     method: 'POST',
