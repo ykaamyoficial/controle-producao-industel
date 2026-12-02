@@ -5,9 +5,16 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.database.session import get_db_session
-from api.app.modules.auth.dependencies import require_permission
+from api.app.modules.auth.dependencies import require_any_permission, require_permission
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import PROPOSALS_VIEW
+from api.app.modules.auth.permissions import (
+    EXPEDITION_UPDATE,
+    FISCAL_REGISTER_EMISSION,
+    GALVANIZATION_UPDATE,
+    PRODUCTION_UPDATE,
+    PROPOSALS_UPDATE,
+    PROPOSALS_VIEW,
+)
 from api.app.modules.proposal_attachments import service
 from api.app.modules.proposal_attachments.schemas import ProposalAttachmentList, ProposalAttachmentOut
 
@@ -23,7 +30,11 @@ async def upload_proposal_attachment(
     action_id: str | None = Form(default=None, max_length=80),
     note: str | None = Form(default=None, max_length=500),
     session: AsyncSession = Depends(get_db_session),
-    actor: User = Depends(require_permission(PROPOSALS_VIEW)),
+    actor: User = Depends(
+        require_any_permission(
+            PROPOSALS_UPDATE, PRODUCTION_UPDATE, GALVANIZATION_UPDATE, EXPEDITION_UPDATE, FISCAL_REGISTER_EMISSION
+        )
+    ),
 ):
     request_id = getattr(request.state, "request_id", None)
     return await service.upload_attachment(
