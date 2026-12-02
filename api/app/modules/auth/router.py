@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core.exceptions import AuthenticationError
 from api.app.database.session import get_db_session
 from api.app.modules.auth import ip_rate_limit, service
-from api.app.modules.auth.dependencies import get_current_active_user
+from api.app.modules.auth.dependencies import bearer_scheme, get_current_active_user
 from api.app.modules.auth.models import User
 from api.app.modules.auth.schemas import LoginRequest, LogoutRequest, RefreshRequest, TokenResponse, UserOut
+from api.app.modules.auth.tokens import decode_access_token
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -56,9 +58,17 @@ async def logout(
     payload: LogoutRequest,
     request: Request,
     current_user: User = Depends(get_current_active_user),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_db_session),
 ):
-    await service.logout(session, payload.refresh_token, current_user, request_id=getattr(request.state, "request_id", None))
+    sid = decode_access_token(credentials.credentials).get("sid")
+    await service.logout(
+        session,
+        payload.refresh_token,
+        current_user,
+        session_id=int(sid) if sid is not None else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
 
 
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)

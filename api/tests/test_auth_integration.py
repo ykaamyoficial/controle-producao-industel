@@ -8,8 +8,10 @@ from urllib.parse import urlparse
 
 from alembic import command
 from alembic.config import Config
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
+from starlette.websockets import WebSocketDisconnect
 
 from api.app.core.config import get_settings
 from api.app.database.session import dispose_engine, get_engine, get_sessionmaker
@@ -18,6 +20,7 @@ from api.app.modules.auth.models import Permission, Role, User
 from api.app.modules.auth.permissions import ADMIN_PERMISSION_CODES
 from api.app.modules.auth.security import hash_password
 from api.app.modules.auth.tokens import utcnow
+from api.app.modules.system import service as system_service
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -122,8 +125,90 @@ class AuthIntegrationTests(unittest.TestCase):
         reused = self.client.post("/api/v1/auth/refresh", json={"refresh_token": body["refresh_token"]})
         self.assertEqual(reused.status_code, 401)
 
-        logout = self.client.post("/api/v1/auth/logout", json={"refresh_token": refreshed.json()["refresh_token"]}, headers=headers)
-        self.assertEqual(logout.status_code, 204)
+        # reuso revoga a familia inteira: o access renovado morre junto
+        renewed = {"Authorization": f"Bearer {refreshed.json()['access_token']}"}
+        self._assert_revoked(self.client.get("/api/v1/auth/me", headers=renewed))
+        logout = self.client.post("/api/v1/auth/logout", json={"refresh_token": refreshed.json()["refresh_token"]}, headers=renewed)
+        self._assert_revoked(logout)
+
+    def _session(self):
+        body = self._login().json()
+        return {"Authorization": f"Bearer {body['access_token']}"}, body
+
+    def _me(self, headers):
+        return self.client.get("/api/v1/auth/me", headers=headers)
+
+    def _refresh(self, body):
+        return self.client.post("/api/v1/auth/refresh", json={"refresh_token": body["refresh_token"]})
+
+    def _logout(self, headers, payload):
+        response = self.client.post("/api/v1/auth/logout", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 204)
+
+    def _assert_revoked(self, response):
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"]["code"], "TOKEN_REVOKED")
+
+    def test_logout_invalidates_access_token(self):
+        headers, body = self._session()
+        self._logout(headers, {"refresh_token": body["refresh_token"]})
+        self._assert_revoked(self._me(headers))
+        self.assertEqual(self._refresh(body).status_code, 401)
+
+    def test_logout_without_refresh_token_revokes_session_by_sid(self):
+        headers, body = self._session()
+        self._logout(headers, {})
+        self._assert_revoked(self._me(headers))
+        self.assertEqual(self._refresh(body).status_code, 401)
+
+    def test_refresh_rotation_keeps_previous_access_token(self):
+        headers, body = self._session()
+        refreshed = self._refresh(body)
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertEqual(self._me(headers).status_code, 200)
+        self.assertEqual(self._me({"Authorization": f"Bearer {refreshed.json()['access_token']}"}).status_code, 200)
+
+    def test_logout_keeps_other_sessions(self):
+        headers_a, body_a = self._session()
+        headers_b, _ = self._session()
+        self._logout(headers_a, {"refresh_token": body_a["refresh_token"]})
+        self.assertEqual(self._me(headers_b).status_code, 200)
+
+    def test_logout_all_and_password_reset_revoke_access_tokens(self):
+        headers_a, _ = self._session()
+        headers_b, _ = self._session()
+        self.assertEqual(self.client.post("/api/v1/auth/logout-all", headers=headers_a).status_code, 204)
+        self._assert_revoked(self._me(headers_a))
+        self._assert_revoked(self._me(headers_b))
+        headers_c, _ = self._session()
+        reset = self.client.post("/api/v1/users/1/reset-password", json={"password": "Outra senha de teste 456", "revoke_sessions": True}, headers=headers_c)
+        self.assertEqual(reset.status_code, 200)
+        self._assert_revoked(self._me(headers_c))
+
+    def test_websocket_rejects_revoked_token(self):
+        headers, body = self._session()
+        self._logout(headers, {"refresh_token": body["refresh_token"]})
+        for path in ("/api/v1/chat/ws", "/api/v1/sync/ws"):
+            with self.subTest(path=path):
+                with self.assertRaises(WebSocketDisconnect) as ctx:
+                    with self.client.websocket_connect(path, headers=headers) as socket:
+                        socket.receive_text()
+                self.assertEqual(ctx.exception.code, 4401)
+
+    def test_system_and_updates_ignore_revoked_token(self):
+        headers, body = self._session()
+        self._logout(headers, {"refresh_token": body["refresh_token"]})
+        creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=body["access_token"])
+
+        async def check():
+            await dispose_engine()  # o pool pertence ao laco anterior
+            try:
+                return await system_service.is_authenticated_bearer(creds)
+            finally:
+                await dispose_engine()
+
+        self.assertFalse(asyncio.run(check()))
+        self._assert_revoked(self.client.get("/api/v1/updates/desktop/2.10.2/manifest", headers=headers))
 
     def test_failed_login_locks_account(self):
         first = self._login(password="errada")

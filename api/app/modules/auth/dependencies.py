@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import Depends, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -18,6 +19,13 @@ from api.app.modules.auth.tokens import decode_access_token
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+async def ensure_session_active(session: AsyncSession, user_id: int, payload: Mapping[str, Any]) -> None:
+    """Token com `sid` morre junto com a sessao. Sem `sid` nao ha o que conferir."""
+    sid = payload.get("sid")
+    if sid is not None and not await repository.session_family_active(session, user_id, int(sid)):
+        raise AuthenticationError(error_codes.TOKEN_REVOKED, "Sessao expirada ou revogada.")
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_db_session),
@@ -28,6 +36,7 @@ async def get_current_user(
     user = await repository.get_user_by_id(session, int(payload["sub"]))
     if user is None:
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
+    await ensure_session_active(session, user.id, payload)
     return user
 
 
@@ -93,6 +102,8 @@ async def get_current_user_ws(websocket: WebSocket, session: AsyncSession) -> tu
     try:
         payload = decode_access_token(token)
         user = await repository.get_user_by_id(session, int(payload["sub"]))
+        if user is not None:
+            await ensure_session_active(session, user.id, payload)
     except Exception:
         return None
     if user is None or not user.active:

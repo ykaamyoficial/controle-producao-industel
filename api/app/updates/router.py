@@ -16,7 +16,7 @@ from api.app.core.exceptions import AuthenticationError
 from api.app.core.versioning import EnforcementMode
 from api.app.database.session import get_db_session, get_sessionmaker
 from api.app.modules.auth import repository
-from api.app.modules.auth.dependencies import bearer_scheme, require_permission, user_has_permission
+from api.app.modules.auth.dependencies import bearer_scheme, ensure_session_active, require_permission, user_has_permission
 from api.app.modules.auth.permissions import UPDATES_MANAGE
 from api.app.modules.auth.tokens import decode_access_token
 from api.app.updates import policy as update_policy
@@ -79,6 +79,8 @@ async def require_release_access(
         if sessionmaker is not None:
             async with sessionmaker() as session:
                 user = await repository.get_user_by_id(session, int(payload["sub"]))
+                if user is not None:
+                    await ensure_session_active(session, user.id, payload)
             if user is not None and user.active:
                 if user_has_permission(user, UPDATES_MANAGE):
                     return
