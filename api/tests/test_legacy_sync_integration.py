@@ -5,6 +5,7 @@ import hashlib
 import os
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlparse
 
 from alembic import command
@@ -238,7 +239,6 @@ class LegacySyncIntegrationTests(unittest.TestCase):
             "dry_run": False,
             "batch_number": 1,
             "batch_total": 1,
-            "default_password": "Senha-legado-2026",
             "users": [
                 {
                     "legacy_id": 501,
@@ -266,9 +266,31 @@ class LegacySyncIntegrationTests(unittest.TestCase):
 
     def test_users_sync_requires_superuser(self):
         headers = asyncio.run(self._operator_headers())
-        payload = {"source_identifier": "legacy.db", "default_password": "Senha-legado-2026", "users": []}
+        payload = {"source_identifier": "legacy.db", "users": []}
         response = self.client.post("/api/v1/users/admin/sync", json=payload, headers=headers)
         self.assertEqual(response.status_code, 403)
+
+    def test_users_sync_gives_each_new_user_a_distinct_password(self):
+        headers = self._headers()
+        payload = {"source_identifier": "legacy.db", "users": [_user_payload(502), _user_payload(503)]}
+        with mock.patch("api.app.modules.users.service.hash_password", wraps=hash_password) as spy:
+            first = self.client.post("/api/v1/users/admin/sync", json=payload, headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["created"], 2)
+        senhas = [c.args[0] for c in spy.call_args_list]
+        # assertTrue: uma falha nao pode imprimir as senhas geradas
+        self.assertTrue(len(senhas) == 2 and len(set(senhas)) == 2)
+        self.assertTrue(all(len(s) >= 32 for s in senhas))
+        listed = self.client.get("/api/v1/users?limit=200", headers=headers).json()
+        criados = [item for item in listed["items"] if item["username"].startswith("lote_")]
+        self.assertEqual(len(criados), 2)
+        self.assertTrue(all(u["password_must_change"] for u in criados))
+
+    def test_users_sync_rejects_default_password(self):
+        headers = self._headers()
+        payload = {"source_identifier": "legacy.db", "default_password": "x", "users": []}
+        response = self.client.post("/api/v1/users/admin/sync", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 422)
 
     def test_expedition_backfill_closes_delivered_items(self):
         headers = self._headers()
@@ -282,6 +304,15 @@ class LegacySyncIntegrationTests(unittest.TestCase):
         second = self.client.post("/api/v1/admin/sync/expedition-backfill", json={}, headers=headers)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.json()["created"], 0)
+
+
+def _user_payload(legacy_id: int) -> dict:
+    return {
+        "legacy_id": legacy_id,
+        "username": f"lote_{legacy_id}",
+        "display_name": f"Usuario do Lote {legacy_id}",
+        "source_hash": _hash(f"user-{legacy_id}"),
+    }
 
 
 def _galvanization_batch_payload(loads: list[dict]) -> dict:

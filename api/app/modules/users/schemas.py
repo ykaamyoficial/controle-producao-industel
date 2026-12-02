@@ -78,7 +78,6 @@ class UserSyncBatch(BaseModel):
     dry_run: bool = False
     batch_number: int = Field(default=1, ge=1)
     batch_total: int = Field(default=1, ge=1)
-    default_password: str = Field(min_length=1, max_length=256)
     users: list[UserSyncPayload] = Field(default_factory=list, max_length=200)
 
 
