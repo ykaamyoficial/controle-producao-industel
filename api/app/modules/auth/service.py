@@ -122,7 +122,13 @@ async def login(
 async def refresh(session: AsyncSession, refresh_token: str, *, request_id: str | None = None, ip_address: str | None = None, user_agent: str | None = None) -> TokenResponse:
     settings = get_settings()
     token_hash = hash_refresh_token(refresh_token)
-    auth_session = (await session.execute(select(AuthSession).where(AuthSession.refresh_token_hash == token_hash))).scalars().first()
+    by_token = AuthSession.refresh_token_hash == token_hash
+    user_id = (await session.execute(select(AuthSession.user_id).where(by_token))).scalar()
+    auth_session = None
+    if user_id is not None:
+        await repository.lock_user(session, user_id)
+        # lida so depois do lock: uma revogacao concorrente ja terminou e aparece aqui
+        auth_session = (await session.execute(select(AuthSession).where(by_token))).scalars().first()
     if auth_session is None:
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     user = await repository.get_user_by_id(session, auth_session.user_id)
