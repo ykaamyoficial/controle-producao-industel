@@ -93,6 +93,16 @@ async def login(
         await session.commit()
         raise generic_error
 
+    # o argon2 acima rodou sem lock: confere de novo contra redefinicao ou desativacao concorrente
+    old_hash = user.password_hash
+    user_id = user.id
+    await repository.lock_user(session, user_id)
+    user = await repository.get_user_by_id(session, user_id)
+    if user is None or not user.active or (user.password_hash != old_hash and not verify_password(password, user.password_hash)):
+        await repository.create_security_event(session, "LOGIN_FAILED", actor_user_id=user and user.id, target_user_id=user and user.id, request_id=request_id, ip_address=ip_address, user_agent=user_agent, success=False, details={"reason": "changed_concurrently"})
+        await session.commit()
+        raise generic_error
+
     if password_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
         user.password_changed_at = utcnow()
@@ -123,15 +133,19 @@ async def refresh(session: AsyncSession, refresh_token: str, *, request_id: str 
     settings = get_settings()
     token_hash = hash_refresh_token(refresh_token)
     by_token = AuthSession.refresh_token_hash == token_hash
-    user_id = (await session.execute(select(AuthSession.user_id).where(by_token))).scalar()
+    before = (await session.execute(select(AuthSession.user_id, AuthSession.revoked_at).where(by_token))).first()
     auth_session = None
-    if user_id is not None:
-        await repository.lock_user(session, user_id)
+    if before is not None:
+        await repository.lock_user(session, before.user_id)
         # lida so depois do lock: uma revogacao concorrente ja terminou e aparece aqui
         auth_session = (await session.execute(select(AuthSession).where(by_token))).scalars().first()
     if auth_session is None:
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     user = await repository.get_user_by_id(session, auth_session.user_id)
+    if before.revoked_at is None and auth_session.revoke_reason == "rotated":
+        # Valido quando o pedido chegou e rotacionado por outra renovacao enquanto esperava o lock: nao e reuso.
+        # 503 porque o desktop 2.10.2 apaga a sessao local em qualquer outra recusa.
+        raise ApiError(error_codes.REFRESH_IN_PROGRESS, "Renovacao ja em andamento. Tente novamente.", status_code=503)
     if auth_session.revoked_at is not None:
         if auth_session.revoke_reason == "reuse_detected":
             # Familia ja revogada por reuso: e o MESMO token morto sendo

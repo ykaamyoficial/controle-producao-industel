@@ -13,6 +13,7 @@ from api.app.database.session import get_db_session
 from api.app.modules.auth.dependencies import bearer_scheme, require_permission
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import NOTIFICATIONS_VIEW
+from api.app.modules.auth.tokens import decode_access_token
 from api.app.modules.chat.ws_manager import manager as ws_manager
 from api.app.modules.notifications import device_service, service
 from api.app.modules.notifications.schemas import (
@@ -136,11 +137,14 @@ async def register_notifier_device(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
     actor: User = Depends(require_permission(NOTIFICATIONS_VIEW)),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
+    sid = decode_access_token(credentials.credentials).get("sid")
     return await device_service.register_device(
         session,
         actor,
         payload,
+        session_id=int(sid) if sid is not None else None,
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),

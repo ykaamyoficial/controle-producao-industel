@@ -14,13 +14,17 @@ from sqlalchemy import select, text
 from starlette.websockets import WebSocketDisconnect
 
 from api.app.core.config import get_settings
+from api.app.core.exceptions import ApiError
 from api.app.database.session import dispose_engine, get_engine, get_sessionmaker
 from api.app.main import create_app
 from api.app.modules.auth import service as auth_service
 from api.app.modules.auth.models import AuthSession, Permission, Role, User
 from api.app.modules.auth.permissions import ADMIN_PERMISSION_CODES
 from api.app.modules.auth.security import hash_password
-from api.app.modules.auth.tokens import utcnow
+from api.app.modules.auth.tokens import decode_access_token, utcnow
+from api.app.modules.notifications import device_service
+from api.app.modules.notifications.models import NotificationDevice
+from api.app.modules.notifications.schemas import NotifierDeviceRegisterPayload
 from api.app.modules.system import service as system_service
 from api.app.modules.users import service as users_service
 
@@ -237,6 +241,111 @@ class AuthIntegrationTests(unittest.TestCase):
                 self.client = TestClient(create_app())
                 _, body = self._session()
                 asyncio.run(race(revoke, body["refresh_token"]))
+
+    def _overlap(self, first, second):
+        """`first` segura o commit ate `second` parar num lock dele. Cada um recebe (session, admin)."""
+
+        async def run():
+            await dispose_engine()  # o pool pertence ao laco anterior
+            factory = get_sessionmaker()
+            paused, release = asyncio.Event(), asyncio.Event()
+            try:
+                async with factory() as holding, factory() as contending, factory() as watching:
+                    query = select(User).where(User.username == "admin")
+                    holder = (await holding.execute(query)).scalar_one()
+                    contender = (await contending.execute(query)).scalar_one()
+                    commit = holding.commit
+
+                    async def held_commit():
+                        await holding.flush()  # como no meio do commit: as linhas ja estao travadas
+                        paused.set()
+                        await release.wait()
+                        await commit()
+
+                    holding.commit = held_commit
+                    one =asyncio.create_task(first(holding, holder))
+                    await asyncio.wait_for(paused.wait(), 10)
+                    two = asyncio.create_task(second(contending, contender))
+                    waiting = text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+                    blocked = 0
+                    for _ in range(100):
+                        blocked = (await watching.execute(waiting)).scalar_one()
+                        await watching.rollback()
+                        if blocked or two.done():
+                            break
+                        await asyncio.sleep(0.05)
+                    release.set()
+                    results = await asyncio.wait_for(asyncio.gather(one, two, return_exceptions=True), 10)
+                    sessions = (await watching.execute(select(AuthSession.id).where(AuthSession.revoked_at.is_(None)))).scalars().all()
+                    devices = (await watching.execute(select(NotificationDevice.id).where(NotificationDevice.revoked_at.is_(None)))).scalars().all()
+                    return results, bool(blocked), sessions, devices
+            finally:
+                await dispose_engine()
+
+        return asyncio.run(run())
+
+    def _fresh_session(self):
+        asyncio.run(self._clean_and_reseed())
+        self.client = TestClient(create_app())
+        headers, body = self._session()
+        asyncio.run(dispose_engine())
+        return headers, body
+
+    def test_concurrent_refresh_of_same_token_keeps_the_family(self):
+        _, body = self._fresh_session()
+
+        def renew(session, user):
+            return auth_service.refresh(session, body["refresh_token"])
+
+        (winner, loser), blocked, sessions, _ = self._overlap(renew, renew)
+        self.assertTrue(blocked)
+        self.assertIsInstance(loser, ApiError)
+        # 503 e o status que o desktop 2.10.2 trata sem apagar a sessao local
+        self.assertEqual((loser.code, loser.status_code), ("REFRESH_IN_PROGRESS", 503))
+        self.assertEqual(len(sessions), 1)
+        self.client = TestClient(create_app())
+        self.assertEqual(self._refresh({"refresh_token": winner.refresh_token}).status_code, 200)
+
+    def test_refresh_overlapping_logout_creates_no_session(self):
+        _, body = self._fresh_session()
+        (_, renewal), blocked, sessions, _ = self._overlap(
+            lambda session, user: auth_service.logout(session, body["refresh_token"], user),
+            lambda session, user: auth_service.refresh(session, body["refresh_token"]),
+        )
+        self.assertTrue(blocked)
+        self.assertEqual(getattr(renewal, "status_code", None), 401)
+        self.assertEqual(sessions, [])
+
+    def test_login_with_old_password_loses_to_concurrent_reset(self):
+        for revoke_sessions in (True, False):
+            with self.subTest(revoke_sessions=revoke_sessions):
+                asyncio.run(self._clean_and_reseed())
+                (reset, login), blocked, sessions, _ = self._overlap(
+                    lambda session, user: users_service.reset_password(session, user.id, "Outra senha de teste 456", user, revoke_sessions),
+                    lambda session, user: auth_service.login(session, "admin", "Senha forte de teste 123"),
+                )
+                self.assertTrue(blocked)
+                self.assertNotIsInstance(reset, Exception)
+                self.assertEqual(getattr(login, "code", None), "INVALID_CREDENTIALS")
+                self.assertEqual(sessions, [])
+
+    def test_device_registered_during_revocation_does_not_survive(self):
+        _, body = self._fresh_session()
+        sid = int(decode_access_token(body["access_token"])["sid"])
+        payload = NotifierDeviceRegisterPayload(installation_id="inst-0001-aaaa", os_user="heriq", device_name="PC-01")
+        (_, registration), blocked, _, devices = self._overlap(
+            lambda session, user: auth_service.logout_all(session, user),
+            lambda session, user: device_service.register_device(session, user, payload, session_id=sid),
+        )
+        self.assertEqual(devices, [])
+        self.assertTrue(blocked)
+        self.assertEqual(getattr(registration, "code", None), "TOKEN_REVOKED")
+
+    def test_device_registration_over_http(self):
+        headers, _ = self._session()
+        response = self.client.post("/api/v1/notifications/devices", json={"installation_id": "inst-0001-aaaa", "os_user": "heriq"}, headers=headers)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["device_token"])
 
     async def _clean_and_reseed(self):
         await dispose_engine()

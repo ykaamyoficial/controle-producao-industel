@@ -46,6 +46,7 @@ async def register_device(
     actor: User,
     payload: NotifierDeviceRegisterPayload,
     *,
+    session_id: int | None = None,
     request_id: str | None = None,
     ip_address: str | None = None,
     user_agent: str | None = None,
@@ -53,6 +54,10 @@ async def register_device(
     """Chamado pelo Desktop logo apos o login. O ultimo login vence: qualquer
     credencial ativa da mesma instalacao + usuario do Windows e revogada, seja
     de quem for."""
+    # com o lock, uma revogacao concorrente ou ja terminou (e aparece aqui) ou espera e revoga o dispositivo novo
+    await repository.lock_user(session, actor.id)
+    if session_id is not None and not await repository.session_family_active(session, actor.id, session_id):
+        raise AuthenticationError(error_codes.TOKEN_REVOKED, "Sessao expirada ou revogada.")
     settings = get_settings()
     installation_id = payload.installation_id.strip()
     os_user = payload.os_user.strip().lower()
