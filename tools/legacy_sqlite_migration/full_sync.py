@@ -215,7 +215,7 @@ def _login(client: DesktopApiClient, username: str, password: str) -> str:
     return AuthApiClient(client).login(username, password).access_token
 
 
-def _send_batches(client: DesktopApiClient, token: str, path: str, *, list_key: str, source_identifier: str, records: list[dict[str, Any]], dry_run: bool, batch_size: int, extra_fields: dict[str, Any] | None = None) -> None:
+def _send_batches(client: DesktopApiClient, token: str, path: str, *, list_key: str, source_identifier: str, records: list[dict[str, Any]], dry_run: bool, batch_size: int) -> None:
     total_batches = max(1, (len(records) + batch_size - 1) // batch_size)
     for index in range(0, len(records), batch_size):
         batch_number = index // batch_size + 1
@@ -226,8 +226,6 @@ def _send_batches(client: DesktopApiClient, token: str, path: str, *, list_key: 
             "batch_total": total_batches,
             list_key: records[index:index + batch_size],
         }
-        if extra_fields:
-            payload.update(extra_fields)
         response = client.post(path, json_payload=payload, access_token=token).data
         print(
             f"{path} lote {batch_number}/{total_batches}: recebidos={response.get('received')} "
@@ -246,7 +244,6 @@ def run(
     api_url: str,
     username: str,
     password: str,
-    default_password: str,
     dry_run: bool,
     batch_size: int,
     skip_users: bool,
@@ -262,7 +259,8 @@ def run(
 
         if not skip_users:
             users = read_users_snapshot(sqlite_path)
-            _send_batches(client, token, "/api/v1/users/admin/sync", list_key="users", source_identifier=source_identifier, records=users, dry_run=dry_run, batch_size=batch_size, extra_fields={"default_password": default_password})
+            _send_batches(client, token, "/api/v1/users/admin/sync", list_key="users", source_identifier=source_identifier, records=users, dry_run=dry_run, batch_size=batch_size)
+            print("Usuarios criados precisam de senha definida pelo administrador antes do primeiro acesso.")
 
         if not skip_galvanization:
             loads = read_galvanization_snapshot(sqlite_path)
@@ -293,7 +291,6 @@ def main() -> None:
     parser.add_argument("--sqlite-path", required=True)
     parser.add_argument("--api-url", default="http://127.0.0.1:8000")
     parser.add_argument("--username", required=True)
-    parser.add_argument("--default-password", default="2026", help="Senha temporaria atribuida aos usuarios importados (password_must_change=True).")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-users", action="store_true")
@@ -308,7 +305,6 @@ def main() -> None:
             api_url=args.api_url,
             username=args.username,
             password=password,
-            default_password=args.default_password,
             dry_run=args.dry_run,
             batch_size=args.batch_size,
             skip_users=args.skip_users,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select, text
@@ -363,7 +364,7 @@ async def sync_users_batch(session: AsyncSession, batch: UserSyncBatch, actor: U
     summary = SyncSummary(received=len(batch.users), dry_run=False, sync_run_id=run.id)
     try:
         for payload in batch.users:
-            await _upsert_synced_user(session, payload, batch.default_password, actor, summary)
+            await _upsert_synced_user(session, payload, actor, summary)
         run.status = "COMPLETED" if not summary.errors else "PARTIAL"
         run.finished_at = datetime.now(UTC)
         run.received_count = summary.received
@@ -410,7 +411,7 @@ async def _simulate_user_sync(session: AsyncSession, batch: UserSyncBatch) -> Sy
     return summary
 
 
-async def _upsert_synced_user(session: AsyncSession, payload: UserSyncPayload, default_password: str, actor: User, summary: SyncSummary) -> None:
+async def _upsert_synced_user(session: AsyncSession, payload: UserSyncPayload, actor: User, summary: SyncSummary) -> None:
     normalized_username = repository.normalize_username(payload.username)
     existing_by_username = (await session.execute(select(User).where(func.lower(User.username) == normalized_username.lower()))).scalars().first()
     if existing_by_username is not None and existing_by_username.legacy_id != payload.legacy_id:
@@ -425,7 +426,8 @@ async def _upsert_synced_user(session: AsyncSession, payload: UserSyncPayload, d
             legacy_id=payload.legacy_id,
             username=normalized_username,
             display_name=payload.display_name,
-            password_hash=hash_password(default_password),
+            # senha aleatoria nunca devolvida nem registrada: um administrador redefine antes do primeiro acesso
+            password_hash=hash_password(secrets.token_urlsafe(32)),
             active=payload.active,
             is_superuser=payload.is_superuser,
             password_must_change=True,
