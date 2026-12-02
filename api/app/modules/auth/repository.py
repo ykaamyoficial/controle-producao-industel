@@ -92,7 +92,15 @@ async def create_security_event(
     return event
 
 
+async def lock_user(session: AsyncSession, user_id: int) -> None:
+    """Serializa renovacao e revogacao: em READ COMMITTED o UPDATE da revogacao nao enxerga a
+    sessao que um refresh ainda aberto inseriu. Pegar antes de travar qualquer linha de sessao.
+    FOR NO KEY UPDATE para nao colidir com o lock que as chaves estrangeiras poem no usuario."""
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+
+
 async def revoke_user_sessions(session: AsyncSession, user_id: int, reason: str) -> None:
+    await lock_user(session, user_id)
     await session.execute(
         update(AuthSession)
         .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
@@ -136,6 +144,7 @@ async def revoke_session_families(
         targets.append(AuthSession.refresh_token_hash == refresh_token_hash)
     if not targets:
         return
+    await lock_user(session, user_id)
     families = select(AuthSession.token_family).where(AuthSession.user_id == user_id, or_(*targets))
     await session.execute(
         update(AuthSession)

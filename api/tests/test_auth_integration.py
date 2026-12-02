@@ -16,11 +16,13 @@ from starlette.websockets import WebSocketDisconnect
 from api.app.core.config import get_settings
 from api.app.database.session import dispose_engine, get_engine, get_sessionmaker
 from api.app.main import create_app
-from api.app.modules.auth.models import Permission, Role, User
+from api.app.modules.auth import service as auth_service
+from api.app.modules.auth.models import AuthSession, Permission, Role, User
 from api.app.modules.auth.permissions import ADMIN_PERMISSION_CODES
 from api.app.modules.auth.security import hash_password
 from api.app.modules.auth.tokens import utcnow
 from api.app.modules.system import service as system_service
+from api.app.modules.users import service as users_service
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -185,6 +187,62 @@ class AuthIntegrationTests(unittest.TestCase):
         self.assertEqual(reset.status_code, 200)
         self._assert_revoked(self._me(headers_c))
 
+    def test_concurrent_refresh_does_not_escape_revocation(self):
+        async def logout(session, user, token):
+            await auth_service.logout(session, token, user)
+
+        async def logout_all(session, user, token):
+            await auth_service.logout_all(session, user)
+
+        async def reset_password(session, user, token):
+            await users_service.reset_password(session, user.id, "Outra senha de teste 456", user, True)
+
+        async def race(revoke, token):
+            await dispose_engine()  # o pool pertence ao laco anterior
+            factory = get_sessionmaker()
+            paused, release = asyncio.Event(), asyncio.Event()
+            try:
+                async with factory() as renewing, factory() as revoking, factory() as watching:
+                    user = (await revoking.execute(select(User).where(User.username == "admin"))).scalar_one()
+                    commit = renewing.commit
+
+                    async def held_commit():
+                        paused.set()
+                        await release.wait()
+                        await commit()
+
+                    renewing.commit = held_commit
+                    renewal = asyncio.create_task(auth_service.refresh(renewing, token))
+                    await asyncio.wait_for(paused.wait(), 10)
+                    revocation = asyncio.create_task(revoke(revoking, user, token))
+                    # so libera o refresh quando a revogacao ja esta parada num lock dele
+                    waiting = text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+                    for _ in range(200):
+                        blocked = (await watching.execute(waiting)).scalar_one()
+                        await watching.rollback()
+                        if blocked:
+                            break
+                        await asyncio.sleep(0.05)
+                    release.set()
+                    await asyncio.wait_for(asyncio.gather(renewal, revocation), 10)
+                    self.assertTrue(blocked, "a revogacao nao chegou a concorrer com o refresh")
+                    alive = (await watching.execute(select(AuthSession.id).where(AuthSession.revoked_at.is_(None)))).scalars().all()
+                    self.assertEqual(alive, [])
+            finally:
+                await dispose_engine()
+
+        for revoke in (logout, logout_all, reset_password):
+            with self.subTest(revoke=revoke.__name__):
+                asyncio.run(self._clean_and_reseed())
+                self.client = TestClient(create_app())
+                _, body = self._session()
+                asyncio.run(race(revoke, body["refresh_token"]))
+
+    async def _clean_and_reseed(self):
+        await dispose_engine()
+        await self._clean_and_seed_admin()
+        await dispose_engine()
+
     def test_websocket_rejects_revoked_token(self):
         headers, body = self._session()
         self._logout(headers, {"refresh_token": body["refresh_token"]})
@@ -197,7 +255,6 @@ class AuthIntegrationTests(unittest.TestCase):
 
     def test_system_and_updates_ignore_revoked_token(self):
         headers, body = self._session()
-        self._logout(headers, {"refresh_token": body["refresh_token"]})
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=body["access_token"])
 
         async def check():
@@ -207,6 +264,9 @@ class AuthIntegrationTests(unittest.TestCase):
             finally:
                 await dispose_engine()
 
+        # a funcao engole excecoes: sem o caso positivo o assertFalse passaria com ela quebrada
+        self.assertTrue(asyncio.run(check()))
+        self._logout(headers, {"refresh_token": body["refresh_token"]})
         self.assertFalse(asyncio.run(check()))
         self._assert_revoked(self.client.get("/api/v1/updates/desktop/2.10.2/manifest", headers=headers))
 
