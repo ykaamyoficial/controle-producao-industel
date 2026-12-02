@@ -5,7 +5,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from api.app.core.config import API_STAGE, API_VERSION, Settings, get_settings
+from api.app.core.config import API_STAGE, API_VERSION, MINIMUM_DESKTOP_VERSION, Settings, get_settings
 from api.app.database.session import get_engine
 from api.app.main import create_app
 
@@ -42,6 +42,10 @@ class ApiFoundationTests(unittest.TestCase):
                 os.environ[key] = value
         get_settings.cache_clear()
         get_engine.cache_clear()
+
+    def test_f0_versions(self):
+        self.assertEqual(API_VERSION, "0.14.0")
+        self.assertEqual(MINIMUM_DESKTOP_VERSION, "2.10.0")
 
     def test_health_check(self):
         response = self.client.get("/api/v1/system/health")
