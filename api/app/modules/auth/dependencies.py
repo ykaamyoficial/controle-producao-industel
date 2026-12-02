@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from fastapi import Depends, WebSocket
+from fastapi import Depends, Request, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core import error_codes
-from api.app.core.exceptions import AuthenticationError, PermissionDeniedError
+from api.app.core.exceptions import ApiError, AuthenticationError, PermissionDeniedError
 from api.app.database.session import get_db_session
 from api.app.modules.auth import repository
 from api.app.modules.auth.models import User
@@ -17,6 +17,10 @@ from api.app.modules.auth.tokens import decode_access_token
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# O que um usuario com troca de senha pendente ainda alcanca.
+PASSWORD_CHANGE_FREE_PREFIX = "/api/v1/auth/"
+PASSWORD_CHANGE_FREE_PATHS = frozenset({"/api/v1/users/me", "/api/v1/users/me/change-password"})
 
 
 async def ensure_session_active(session: AsyncSession, user_id: int, payload: Mapping[str, Any]) -> None:
@@ -27,6 +31,7 @@ async def ensure_session_active(session: AsyncSession, user_id: int, payload: Ma
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_db_session),
 ) -> User:
@@ -37,6 +42,15 @@ async def get_current_user(
     if user is None:
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     await ensure_session_active(session, user.id, payload)
+    path = request.url.path
+    # Inativo segue adiante para receber ACCOUNT_INACTIVE.
+    if (
+        user.active
+        and user.password_must_change
+        and not path.startswith(PASSWORD_CHANGE_FREE_PREFIX)
+        and path not in PASSWORD_CHANGE_FREE_PATHS
+    ):
+        raise ApiError(error_codes.PASSWORD_CHANGE_REQUIRED, "Troque sua senha para continuar.", status_code=403)
     return user
 
 
@@ -106,7 +120,7 @@ async def get_current_user_ws(websocket: WebSocket, session: AsyncSession) -> tu
             await ensure_session_active(session, user.id, payload)
     except Exception:
         return None
-    if user is None or not user.active:
+    if user is None or not user.active or user.password_must_change:
         return None
     expires_at = payload.get("exp")
     if not isinstance(expires_at, (int, float)):
