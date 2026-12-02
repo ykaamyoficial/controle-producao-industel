@@ -166,13 +166,14 @@ async def refresh(session: AsyncSession, refresh_token: str, *, request_id: str 
     return TokenResponse(access_token=access_token, refresh_token=new_refresh, expires_in=settings.access_token_expire_minutes * 60, user=public_user(user))
 
 
-async def logout(session: AsyncSession, refresh_token: str | None, current_user: User, *, request_id: str | None = None) -> None:
-    if refresh_token:
-        token_hash = hash_refresh_token(refresh_token)
-        auth_session = (await session.execute(select(AuthSession).where(AuthSession.refresh_token_hash == token_hash, AuthSession.user_id == current_user.id))).scalars().first()
-        if auth_session and auth_session.revoked_at is None:
-            auth_session.revoked_at = utcnow()
-            auth_session.revoke_reason = "logout"
+async def logout(session: AsyncSession, refresh_token: str | None, current_user: User, *, session_id: int | None = None, request_id: str | None = None) -> None:
+    await repository.revoke_session_families(
+        session,
+        current_user.id,
+        "logout",
+        session_id=session_id,
+        refresh_token_hash=hash_refresh_token(refresh_token) if refresh_token else None,
+    )
     await repository.create_security_event(session, "LOGOUT", actor_user_id=current_user.id, target_user_id=current_user.id, request_id=request_id)
     await session.commit()
 

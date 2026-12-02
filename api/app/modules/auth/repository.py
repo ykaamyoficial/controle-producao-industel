@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from api.app.modules.auth.models import AuthSession, Permission, Role, RolePermission, SecurityEvent, User, UserRole
 from api.app.modules.notifications.models import NotificationDevice
@@ -104,4 +104,42 @@ async def revoke_user_sessions(session: AsyncSession, user_id: int, reason: str)
         update(NotificationDevice)
         .where(NotificationDevice.user_id == user_id, NotificationDevice.revoked_at.is_(None))
         .values(revoked_at=datetime.now(UTC), revoke_reason=reason)
+    )
+
+
+async def session_family_active(session: AsyncSession, user_id: int, session_id: int) -> bool:
+    """Confere a familia, nao so a linha: a renovacao revoga a linha antiga e cria outra na mesma familia."""
+    current = aliased(AuthSession)
+    sibling = aliased(AuthSession)
+    stmt = (
+        select(sibling.id)
+        .join(current, current.token_family == sibling.token_family)
+        .where(
+            current.id == session_id,
+            current.user_id == user_id,
+            sibling.user_id == user_id,
+            sibling.revoked_at.is_(None),
+            sibling.expires_at > datetime.now(UTC),
+        )
+        .limit(1)
+    )
+    return (await session.execute(stmt)).first() is not None
+
+
+async def revoke_session_families(
+    session: AsyncSession, user_id: int, reason: str, *, session_id: int | None, refresh_token_hash: str | None
+) -> None:
+    targets = []
+    if session_id is not None:
+        targets.append(AuthSession.id == session_id)
+    if refresh_token_hash is not None:
+        targets.append(AuthSession.refresh_token_hash == refresh_token_hash)
+    if not targets:
+        return
+    families = select(AuthSession.token_family).where(AuthSession.user_id == user_id, or_(*targets))
+    await session.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None), AuthSession.token_family.in_(families))
+        .values(revoked_at=datetime.now(UTC), revoke_reason=reason)
+        .execution_options(synchronize_session=False)
     )

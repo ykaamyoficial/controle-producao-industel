@@ -21,6 +21,7 @@ from api.app.database.session import get_engine, get_sessionmaker
 from api.app.maintenance.models import retry_after_seconds_for
 from api.app.maintenance.service import build_default_service as build_default_maintenance_service
 from api.app.modules.auth import repository as auth_repository
+from api.app.modules.auth.dependencies import ensure_session_active
 from api.app.modules.auth.tokens import decode_access_token
 from api.app.modules.system.schemas import HealthResponse, IdentityResponse, MaintenanceInfo, MaintenanceStateResponse, ReadyResponse, SystemCompatibilityResponse, VersionResponse
 from api.app.updates import policy as update_policy
@@ -74,6 +75,8 @@ async def is_authenticated_bearer(credentials) -> bool:
             return False
         async with sessionmaker() as session:
             user = await auth_repository.get_user_by_id(session, int(payload["sub"]))
+            if user is not None:
+                await ensure_session_active(session, int(payload["sub"]), payload)
         return user is not None and bool(user.active)
     except Exception:
         return False
