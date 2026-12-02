@@ -210,6 +210,70 @@ class AuthIntegrationTests(unittest.TestCase):
         self.assertFalse(asyncio.run(check()))
         self._assert_revoked(self.client.get("/api/v1/updates/desktop/2.10.2/manifest", headers=headers))
 
+    def _flag_password_change(self, **extra):
+        async def mark():
+            await dispose_engine()  # o pool pertence ao laco anterior
+            async with get_sessionmaker()() as session:
+                user = (await session.execute(select(User).where(User.username == "admin"))).scalar_one()
+                user.password_must_change = True
+                for key, value in extra.items():
+                    setattr(user, key, value)
+                await session.commit()
+            await dispose_engine()
+
+        asyncio.run(mark())
+
+    def test_must_change_password_blocks_business_routes(self):
+        self._flag_password_change()
+        login = self._login()
+        self.assertTrue(login.json()["user"]["password_must_change"])
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        for path in ("/api/v1/proposals", "/api/v1/users", "/api/v1/users/me/avatar"):
+            with self.subTest(path=path):
+                response = self.client.get(path, headers=headers)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["error"]["code"], "PASSWORD_CHANGE_REQUIRED")
+
+    def test_must_change_password_keeps_free_routes(self):
+        self._flag_password_change()
+        headers, body = self._session()
+        self.assertEqual(self._me(headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/users/me", headers=headers).status_code, 200)
+        patched = self.client.patch("/api/v1/users/me", json={"display_name": "Admin"}, headers=headers)
+        self.assertEqual(patched.status_code, 200)
+        self.assertEqual(self._refresh(body).status_code, 200)
+        self._logout(headers, {})
+
+    def test_change_password_unblocks_same_token(self):
+        self._flag_password_change()
+        headers, _ = self._session()
+        new = "Outra senha de teste 456"
+        changed = self.client.post(
+            "/api/v1/users/me/change-password",
+            json={"current_password": "Senha forte de teste 123", "new_password": new, "confirm_password": new},
+            headers=headers,
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.assertFalse(changed.json()["password_must_change"])
+        self.assertEqual(self.client.get("/api/v1/proposals", headers=headers).status_code, 200)
+
+    def test_must_change_password_rejects_websocket(self):
+        self._flag_password_change()
+        headers, _ = self._session()
+        for path in ("/api/v1/chat/ws", "/api/v1/sync/ws"):
+            with self.subTest(path=path):
+                with self.assertRaises(WebSocketDisconnect) as ctx:
+                    with self.client.websocket_connect(path, headers=headers) as socket:
+                        socket.receive_text()
+                self.assertEqual(ctx.exception.code, 4401)
+
+    def test_inactive_flagged_user_still_gets_account_inactive(self):
+        headers, _ = self._session()
+        self._flag_password_change(active=False)
+        response = self.client.get("/api/v1/proposals", headers=headers)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"]["code"], "ACCOUNT_INACTIVE")
+
     def test_failed_login_locks_account(self):
         first = self._login(password="errada")
         second = self._login(password="errada")
