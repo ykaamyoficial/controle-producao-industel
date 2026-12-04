@@ -185,7 +185,13 @@ class AlmoxLoginIntegrationTests(_AuthHarness):
         _AuthHarness.__dict__["setUp"](self)
         ip_rate_limit.reset()
         self.addCleanup(ip_rate_limit.reset)
-        _settings_env(self, ALMOX_LOGIN_ENABLED="true", LOGIN_IP_MAX_FAILURES="20")
+        _settings_env(
+            self,
+            ALMOX_LOGIN_ENABLED="true",
+            ALMOX_INTERNAL_BASE_URL="http://almox-backend:8000",
+            ALMOX_SERVICE_SECRET=SEGREDO,
+            LOGIN_IP_MAX_FAILURES="20",
+        )
         patcher = patch("api.app.modules.auth.service.login_client.conferir_credenciais", new_callable=AsyncMock)
         self.almox = patcher.start()
         self.addCleanup(patcher.stop)

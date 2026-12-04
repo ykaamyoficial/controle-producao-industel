@@ -8,12 +8,12 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core import error_codes
-from api.app.core.exceptions import AuthenticationError
+from api.app.core.exceptions import AuthenticationError, PermissionDeniedError
 from api.app.database.session import get_db_session
 from api.app.modules.auth.dependencies import bearer_scheme, require_permission
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import NOTIFICATIONS_VIEW
-from api.app.modules.auth.tokens import decode_access_token
+from api.app.modules.auth.tokens import SERVICE_ACTOR, decode_access_token
 from api.app.modules.chat.ws_manager import manager as ws_manager
 from api.app.modules.notifications import device_service, service
 from api.app.modules.notifications.schemas import (
@@ -139,7 +139,11 @@ async def register_notifier_device(
     actor: User = Depends(require_permission(NOTIFICATIONS_VIEW)),
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
-    sid = decode_access_token(credentials.credentials).get("sid")
+    claims = decode_access_token(credentials.credentials)
+    # o aparelho vira credencial longa: o token de servico do Almox+ (5 min) nao pode criar uma
+    if claims.get("act") == SERVICE_ACTOR:
+        raise PermissionDeniedError()
+    sid = claims.get("sid")
     return await device_service.register_device(
         session,
         actor,

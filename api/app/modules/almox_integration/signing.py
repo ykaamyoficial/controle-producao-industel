@@ -30,7 +30,9 @@ def verify(
         instante = int(timestamp)
     except (TypeError, ValueError):
         return False
-    if abs((time.time() if agora is None else agora) - instante) > MAX_SKEW_SECONDS:
+    referencia = time.time() if agora is None else agora
+    # comparar em vez de subtrair: um inteiro gigante nao cabe em float (viraria 500)
+    if not referencia - MAX_SKEW_SECONDS <= instante <= referencia + MAX_SKEW_SECONDS:
         return False
     # bytes: compare_digest levanta TypeError para str com caractere fora do ASCII (viraria 500)
     return hmac.compare_digest(sign(secret, instante, body).encode(), signature.encode())

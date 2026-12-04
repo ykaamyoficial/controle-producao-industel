@@ -29,7 +29,7 @@ from api.app.modules.almox_integration.signing import sign_service
 from api.app.modules.auth import service as auth_service
 from api.app.modules.auth.dependencies import get_current_user, get_current_user_ws
 from api.app.modules.auth.models import AuthSession, SecurityEvent, User
-from api.app.modules.auth.tokens import create_service_token, decode_access_token
+from api.app.modules.auth.tokens import create_access_token, create_service_token, decode_access_token
 from api.app.modules.notifications import device_service
 from api.app.modules.notifications.models import NotificationDevice
 from api.app.modules.notifications.schemas import NotifierDeviceRegisterPayload
@@ -85,6 +85,26 @@ class ServiceTokenUnitTests(unittest.TestCase):
             self.assertIsNone(asyncio.run(get_current_user_ws(proxied, None)))
             user.active = False
             self.assertIsNone(asyncio.run(get_current_user_ws(socket, None)))
+
+    def test_token_de_servico_nao_registra_agente_de_avisos(self):
+        # credencial longa: recusada aqui, mesmo em chamada direta pela rede interna
+        user = SimpleNamespace(id=7, active=True, is_superuser=True, password_must_change=False, roles=[])
+        app = create_app()
+        app.dependency_overrides[get_db_session] = lambda: None
+        client = TestClient(app, raise_server_exceptions=False)
+        registered = {"device_token": "t" * 32, "expires_at": "2030-01-01T00:00:00Z", "user": {"id": 7, "username": "p", "display_name": "P"}}
+
+        def post(token):
+            return client.post("/api/v1/notifications/devices", json={"installation_id": "inst-0001-aaaa"}, headers={"Authorization": f"Bearer {token}"})
+
+        with patch("api.app.modules.auth.repository.get_user_by_id", AsyncMock(return_value=user)), patch(
+            "api.app.modules.notifications.device_service.register_device", AsyncMock(return_value=registered)
+        ) as register:
+            refused = post(create_service_token(7)[0])
+            self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (403, "PERMISSION_DENIED"), refused.text)
+            register.assert_not_awaited()
+            self.assertEqual(post(create_access_token(7)[0]).status_code, 201)
+            register.assert_awaited_once()
 
     def test_manutencao_libera_so_as_rotas_de_servico(self):
         self.assertTrue(is_allowlisted(TOKEN_PATH))

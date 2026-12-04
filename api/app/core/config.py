@@ -207,6 +207,11 @@ class Settings(BaseSettings):
         for secret in (self.almox_service_secret, self.almox_service_secret_previous):
             if secret and (len(secret) < 32 or secret == self.almox_integration_secret):
                 raise ValueError("ALMOX_SERVICE_SECRET(_PREVIOUS): minimo 32 caracteres e diferente de ALMOX_INTEGRATION_SECRET.")
+        # sem destino ou sem segredo todo login daria 503: melhor nem subir
+        if self.almox_login_enabled and (
+            not self.almox_internal_base_url.startswith(("http://", "https://")) or not self.almox_service_secret
+        ):
+            raise ValueError("ALMOX_LOGIN_ENABLED exige ALMOX_INTERNAL_BASE_URL (http ou https) e ALMOX_SERVICE_SECRET.")
         return self
 
     @field_validator("api_log_level", mode="before")

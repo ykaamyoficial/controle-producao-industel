@@ -116,7 +116,8 @@ Reiniciar a API (a imagem Docker precisa conter este código). Testes: `api/test
 
 O Almox+ manda nos usuários e senhas. A produção continua com o próprio `/login` e as próprias sessões; só a
 conferência da senha vai para o Almox+. Desligado por padrão (`ALMOX_LOGIN_ENABLED=false`); sem queda para a
-senha local com a flag ligada, e a volta atrás é desligar a flag. Fechamento: `FASE_LOGIN_CENTRAL.md`.
+senha local com a flag ligada, e a volta atrás é desligar a flag. Com a flag ligada, a API não sobe sem `ALMOX_INTERNAL_BASE_URL`
+(`http` ou `https`) e `ALMOX_SERVICE_SECRET`. Fechamento: `FASE_LOGIN_CENTRAL.md`.
 
 | Rota | Quem chama | Para quê |
 |---|---|---|
