@@ -569,12 +569,25 @@ async def list_fiscal_records(
     search: str | None = Query(default=None, max_length=180),
     status_filter: str | None = Query(default=None, alias="status", max_length=80),
     situation: str | None = Query(default=None, max_length=80),
+    proposal_id: int | None = Query(default=None, gt=0),
+    entry_date: date | None = None,
+    critical: bool = False,
+    older_than_7_days: bool = False,
+    exclude_withdrawn: bool = False,
+    customer: str | None = Query(default=None, max_length=180),
+    project: str | None = Query(default=None, max_length=180),
+    date_from: date | None = None,
+    date_to: date | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_db_session),
     _actor: User = Depends(require_permission(FISCAL_VIEW)),
 ):
-    return await service.list_fiscal_records(session, search=search, status=status_filter, situation=situation, limit=limit, offset=offset)
+    return await service.list_fiscal_records(
+        session, search=search, status=status_filter, situation=situation, limit=limit, offset=offset,
+        proposal_id=proposal_id, entry_date=entry_date, critical=critical, older_than_7_days=older_than_7_days,
+        exclude_withdrawn=exclude_withdrawn, customer=customer, project=project, date_from=date_from, date_to=date_to,
+    )
 
 
 @router.get("/fiscal/records/{fiscal_record_id}", response_model=FiscalRecordDetail)

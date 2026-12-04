@@ -12,10 +12,11 @@ import asyncio
 import json
 import os
 import unittest
+from datetime import UTC, datetime, timedelta
 
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select, text
+from sqlalchemy import event, select, text, update
 
 from api.app.core.config import get_settings
 from api.app.database.session import dispose_engine, get_engine, get_sessionmaker
@@ -24,6 +25,7 @@ from api.app.modules.auth.models import Permission, Role, User
 from api.app.modules.auth.permissions import ADMIN_PERMISSION_CODES
 from api.app.modules.auth.security import hash_password
 from api.app.modules.auth.tokens import utcnow
+from api.app.modules.proposals.models import FiscalRecord
 from api.tests.test_proposals_integration import (
     TEST_DATABASE_URL,
     _alembic_config,
@@ -187,6 +189,32 @@ class ExpeditionFiscalReadPathTests(unittest.TestCase):
 
     def _nums(self, payload):
         return [row["proposal_number"] for row in payload["items"]]
+
+    def _set_fiscal(self, proposal_id, **campos):
+        async def go():
+            async with get_sessionmaker()() as session:
+                await session.execute(update(FiscalRecord).where(FiscalRecord.proposal_id == proposal_id).values(**campos))
+                await session.commit()
+
+        asyncio.run(go())
+
+    def test_fiscal_filtros_novos(self):
+        ids = self._build_scenario()
+        self.assertEqual(self._nums(self._fiscal_list(proposal_id=ids["A"])), ["EXP-A"])
+        self.assertEqual(self._nums(self._fiscal_list(critical=True)), ["EXP-D"])
+        self.assertEqual(self._nums(self._fiscal_list(customer="beta")), ["EXP-E", "EXP-B"])
+        self.assertEqual(self._nums(self._fiscal_list(customer="%")), [])
+        self.assertEqual(self._fiscal_list(project="inexistente_")["total"], 0)
+        antiga = datetime.now(UTC).date() - timedelta(days=8)
+        self._set_fiscal(ids["A"], entry_date=antiga)
+        self._set_fiscal(ids["C"], fiscal_situation="NF_RETIRADA_CLIENTE")
+        self.assertEqual(self._nums(self._fiscal_list(older_than_7_days=True)), ["EXP-A"])
+        self.assertEqual(self._nums(self._fiscal_list(entry_date=antiga.isoformat())), ["EXP-A"])
+        self.assertEqual(self._nums(self._fiscal_list(date_to=antiga.isoformat())), ["EXP-A"])
+        self.assertNotIn("EXP-A", self._nums(self._fiscal_list(date_from=(antiga + timedelta(days=1)).isoformat())))
+        sem_retiradas = self._fiscal_list(exclude_withdrawn=True, limit=200)
+        self.assertNotIn("EXP-C", self._nums(sem_retiradas))
+        self.assertEqual(sem_retiradas["total"], 5)
 
     def test_zz_dump(self):
         if not os.environ.get("FASE0_DUMP"):

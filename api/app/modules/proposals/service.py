@@ -2985,6 +2985,16 @@ def _fiscal_sort_key_sql():
     return case({name: index for index, name in enumerate(_FISCAL_SITUATION_ORDER)}, value=_fiscal_situation_sql(), else_=99)
 
 
+def _fiscal_older_than_7_days_conditions():
+    """Sem emissao ha mais de 7 dias; mesma regra na lista e nos indicadores."""
+    # `(hoje - entry_date).days > 7` <=> entry_date < hoje - 7 dias
+    return [
+        FiscalRecord.status_fiscal != "NOTA_FISCAL_EMITIDA",
+        FiscalRecord.last_emission_at.is_(None),
+        FiscalRecord.entry_date < datetime.now(UTC).date() - timedelta(days=7),
+    ]
+
+
 def _fiscal_base_conditions():
     """Mesmo universo de `_load_fiscal_records` (requer join com FiscalRecord.proposal)."""
     return [
@@ -2994,7 +3004,12 @@ def _fiscal_base_conditions():
     ]
 
 
-async def list_fiscal_records(session: AsyncSession, *, search: str | None, status: str | None, situation: str | None, limit: int, offset: int) -> PaginatedFiscalResponse:
+async def list_fiscal_records(
+    session: AsyncSession, *, search: str | None, status: str | None, situation: str | None, limit: int, offset: int,
+    proposal_id: int | None = None, entry_date: date | None = None, critical: bool = False, older_than_7_days: bool = False,
+    exclude_withdrawn: bool = False, customer: str | None = None, project: str | None = None,
+    date_from: date | None = None, date_to: date | None = None,
+) -> PaginatedFiscalResponse:
     # Somente leitura (FiscalRecord/FiscalItem sao materializados na escrita /
     # backfill). Filtro, ordenacao e paginacao no SQL.
     conditions = _fiscal_base_conditions()
@@ -3002,6 +3017,25 @@ async def list_fiscal_records(session: AsyncSession, *, search: str | None, stat
         conditions.append(FiscalRecord.status_fiscal == status)
     if situation:
         conditions.append(_fiscal_situation_sql() == situation)
+    if proposal_id is not None:
+        conditions.append(FiscalRecord.proposal_id == proposal_id)
+    if entry_date is not None:
+        conditions.append(FiscalRecord.entry_date == entry_date)
+    if critical:
+        conditions.append(_fiscal_situation_sql() == "PENDENCIA_FISCAL_CRITICA")
+    if older_than_7_days:
+        conditions += _fiscal_older_than_7_days_conditions()
+    if exclude_withdrawn:
+        conditions.append(_fiscal_situation_sql() != "NF_RETIRADA_CLIENTE")
+    # autoescape: `%` e `_` digitados valem como texto, nao como curinga.
+    if customer:
+        conditions.append(Proposal.customer_name.icontains(customer, autoescape=True))
+    if project:
+        conditions.append(Proposal.project_name.icontains(project, autoescape=True))
+    if date_from is not None:
+        conditions.append(FiscalRecord.entry_date >= date_from)
+    if date_to is not None:
+        conditions.append(FiscalRecord.entry_date <= date_to)
     search_clause = _proposal_search_clause(search, include_invoices=True)
     if search_clause is not None:
         conditions.append(search_clause)
@@ -3036,7 +3070,6 @@ async def _user_display_names(session: AsyncSession, user_ids) -> dict[int, str]
 
 async def fiscal_indicators(session: AsyncSession) -> FiscalIndicators:
     base = _fiscal_base_conditions()
-    today = datetime.now(UTC).date()
     situation = _fiscal_situation_sql()
     counts = (await session.execute(
         select(
@@ -3044,12 +3077,7 @@ async def fiscal_indicators(session: AsyncSession) -> FiscalIndicators:
             func.count().filter(FiscalRecord.status_fiscal == "NOTA_FISCAL_PARCIAL"),
             func.count().filter(FiscalRecord.status_fiscal == "NOTA_FISCAL_EMITIDA"),
             func.count().filter(situation == "PENDENCIA_FISCAL_CRITICA"),
-            # `(hoje - entry_date).days > 7` <=> entry_date < hoje - 7 dias
-            func.count().filter(
-                FiscalRecord.status_fiscal != "NOTA_FISCAL_EMITIDA",
-                FiscalRecord.last_emission_at.is_(None),
-                FiscalRecord.entry_date < today - timedelta(days=7),
-            ),
+            func.count().filter(*_fiscal_older_than_7_days_conditions()),
         )
         .select_from(FiscalRecord)
         .join(FiscalRecord.proposal)
