@@ -16,7 +16,7 @@ from api.app.modules.auth.models import Permission, Role, RolePermission, User, 
 from api.app.modules.auth.security import hash_password, validate_password_policy, verify_password
 from api.app.modules.auth.service import effective_permissions, public_user
 from api.app.modules.auth.tokens import utcnow
-from api.app.modules.auth.permissions import USERS_MANAGE_PERMISSIONS
+from api.app.modules.auth.permissions import EXPORT_VIEW_CODES, REPORTS_EXPORT, USERS_MANAGE_PERMISSIONS
 from api.app.modules.provisioning.service import _ensure_admin_role
 from api.app.modules.proposals.models import SyncRun
 from api.app.modules.users.schemas import ChangePassword, MeUpdate, SyncSummary, UserCreate, UserList, UserSyncBatch, UserSyncPayload, UserUpdate
@@ -287,6 +287,9 @@ async def _replace_managed_user_role(session: AsyncSession, user: User, permissi
     if not unique_codes:
         await _remove_managed_user_role(session, user)
         return None
+    if EXPORT_VIEW_CODES.intersection(unique_codes):
+        # o desktop nao conhece reports.export e regrava a lista inteira a cada edicao.
+        unique_codes = sorted({*unique_codes, REPORTS_EXPORT})
     permissions = (
         await session.execute(select(Permission).where(Permission.code.in_(unique_codes), Permission.active.is_(True)))
     ).scalars().all()

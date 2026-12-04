@@ -90,4 +90,8 @@ OFFICIAL_PERMISSIONS = [
 ]
 
 
+# quem ve alguma destas areas exporta: usado nas permissoes individuais (a migration 0049 guarda copia propria).
+EXPORT_VIEW_CODES = frozenset({PROPOSALS_VIEW, PROPOSAL_ITEMS_VIEW, PRODUCTION_VIEW, GALVANIZATION_VIEW, EXPEDITION_VIEW, FISCAL_VIEW, LOGISTICS_VIEW})
+
+
 ADMIN_PERMISSION_CODES = [code for code, _name, _module in OFFICIAL_PERMISSIONS]

@@ -94,7 +94,7 @@ class RolePermissionsReplaceTests(_AuthHarness):
         admin_codes = self._codes(admin_role)
         for role_id in (admin_role, managed):
             self.assertEqual(self._put(role_id, [], 409)["error"]["code"], "PERMISSION_DENIED")
-        self.assertEqual(self._codes(managed), ["production.view"])
+        self.assertEqual(self._codes(managed), ["production.view", "reports.export"])
         self.assertTrue(admin_codes)
         self.assertEqual(self._codes(admin_role), admin_codes)
 
@@ -111,7 +111,7 @@ class RolePermissionsReplaceTests(_AuthHarness):
         comum = self._perfil("comum", "logistics.view")
         user = self._usuario(role_ids=[comum], permission_codes=["production.view"])
         managed = f"desktop_user_{user['id']}"
-        self.assertEqual(self._ver_usuario(user["id"]), (["logistics.view", "production.view"], ["comum", managed]))
+        self.assertEqual(self._ver_usuario(user["id"]), (["logistics.view", "production.view", "reports.export"], ["comum", managed]))
         body = self._call("PATCH", f"/users/{user['id']}", 200, json={"permission_codes": []})
         self.assertEqual(body["permissions"], ["logistics.view"])
         self.assertEqual(self._ver_usuario(user["id"]), (["logistics.view"], ["comum"]))
@@ -147,4 +147,4 @@ class RolePermissionsReplaceTests(_AuthHarness):
         self._call("PATCH", f"/users/{user['id']}", 200, json={"permission_codes": []})
         self._call("PATCH", f"/users/{user['id']}", 200, json={"permission_codes": ["production.view"]})
         self.assertEqual(self._rows(managed), [role_id])
-        self.assertEqual(self._ver_usuario(user["id"])[0], ["logistics.view", "production.view"])
+        self.assertEqual(self._ver_usuario(user["id"])[0], ["logistics.view", "production.view", "reports.export"])
