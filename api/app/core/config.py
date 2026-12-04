@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -85,6 +85,13 @@ class Settings(BaseSettings):
     # desligado: sem segredo a conciliacao responde 503; sem URL nenhum webhook e enviado.
     almox_integration_secret: str = Field(default="", alias="ALMOX_INTEGRATION_SECRET")
     almox_webhook_url: str = Field(default="", alias="ALMOX_WEBHOOK_URL")
+
+    # Login central no Almox+ (fusao, Fase 2). O segredo de servico permite agir como qualquer usuario:
+    # e outro que o da integracao acima. _PREVIOUS so existe durante a troca do segredo.
+    almox_internal_base_url: str = Field(default="", alias="ALMOX_INTERNAL_BASE_URL")
+    almox_service_secret: str = Field(default="", alias="ALMOX_SERVICE_SECRET")
+    almox_service_secret_previous: str = Field(default="", alias="ALMOX_SERVICE_SECRET_PREVIOUS")
+    almox_login_enabled: bool = Field(default=False, alias="ALMOX_LOGIN_ENABLED")
 
     # Backup pre-deployment (Fase 05) -- ver api/app/backup/ e docs/architecture/BACKUP_PRE_DEPLOYMENT.md
     backup_dir: str = Field(default="backups/predeployment", alias="BACKUP_DIR")
@@ -191,7 +198,16 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
+        # erro de configuracao vai para o log de subida: sem isto o pydantic imprime os valores
+        hide_input_in_errors=True,
     )
+
+    @model_validator(mode="after")
+    def check_service_secrets(self) -> "Settings":
+        for secret in (self.almox_service_secret, self.almox_service_secret_previous):
+            if secret and (len(secret) < 32 or secret == self.almox_integration_secret):
+                raise ValueError("ALMOX_SERVICE_SECRET(_PREVIOUS): minimo 32 caracteres e diferente de ALMOX_INTEGRATION_SECRET.")
+        return self
 
     @field_validator("api_log_level", mode="before")
     @classmethod

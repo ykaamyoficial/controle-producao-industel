@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
+from collections.abc import Sequence
 
 MAX_SKEW_SECONDS = 300
 PREFIXO = "sha256="
@@ -31,4 +32,32 @@ def verify(
         return False
     if abs((time.time() if agora is None else agora) - instante) > MAX_SKEW_SECONDS:
         return False
-    return hmac.compare_digest(sign(secret, instante, body), signature)
+    # bytes: compare_digest levanta TypeError para str com caractere fora do ASCII (viraria 500)
+    return hmac.compare_digest(sign(secret, instante, body).encode(), signature.encode())
+
+
+def _corpo_de_servico(method: str, path: str, body: bytes) -> bytes:
+    return f"{method.upper()} {path}\n".encode() + body
+
+
+def sign_service(secret: str, method: str, path: str, timestamp: int, body: bytes) -> dict[str, str]:
+    """Cabeçalhos das rotas de serviço: a assinatura vale só para aquele método e caminho."""
+    return {
+        "X-Timestamp": str(timestamp),
+        "X-Signature": sign(secret, timestamp, _corpo_de_servico(method, path, body)),
+    }
+
+
+def verify_service(
+    secrets: Sequence[str],
+    method: str,
+    path: str,
+    timestamp: str,
+    signature: str,
+    body: bytes,
+    *,
+    agora: float | None = None,
+) -> bool:
+    """Aceita qualquer um dos segredos (atual ou anterior, na rotação)."""
+    assinado = _corpo_de_servico(method, path, body)
+    return any(verify(secret, timestamp, signature, assinado, agora=agora) for secret in secrets)
