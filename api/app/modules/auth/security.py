@@ -20,6 +20,12 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
+def rehash_sem_politica(password: str) -> str:
+    """So para senha que o Almox+ acabou de aceitar: la a politica e outra (minimo 8), e o hash local
+    precisa acompanhar para o login local voltar a funcionar se a flag for desligada."""
+    return _hasher.hash(password)
+
+
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return bool(_hasher.verify(password_hash, password))

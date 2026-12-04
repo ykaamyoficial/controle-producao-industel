@@ -9,10 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.app.core import error_codes
 from api.app.core.config import get_settings
 from api.app.core.exceptions import ApiError, AuthenticationError
+from api.app.modules.almox_integration import login_client
 from api.app.modules.auth import repository
 from api.app.modules.auth.models import AuthSession, User
 from api.app.modules.auth.schemas import RoleOut, TokenResponse, UserOut
-from api.app.modules.auth.security import hash_password, password_needs_rehash, verify_password
+from api.app.modules.auth.security import hash_password, password_needs_rehash, rehash_sem_politica, verify_password
 from api.app.modules.auth.tokens import create_access_token, generate_refresh_token, hash_refresh_token, utcnow
 
 
@@ -25,7 +26,8 @@ def public_user(user: User) -> UserOut:
         email=user.email,
         active=user.active,
         is_superuser=user.is_superuser,
-        password_must_change=bool(user.password_must_change),
+        # com o login central a troca e no Almox+: cobrar aqui deixaria a pessoa presa
+        password_must_change=bool(user.password_must_change) and not get_settings().almox_login_enabled,
         locked_until=user.locked_until,
         roles=[RoleOut(id=role.id, code=role.code, name=role.name, active=role.active) for role in user.roles],
         permissions=codes,
@@ -80,6 +82,10 @@ async def login(
         await repository.create_security_event(session, "LOGIN_FAILED", actor_user_id=user.id, target_user_id=user.id, request_id=request_id, ip_address=ip_address, user_agent=user_agent, success=False, details={"reason": "inactive"})
         await session.commit()
         raise generic_error
+    if settings.almox_login_enabled:
+        # senha e bloqueio sao do Almox+; sem queda para a senha local
+        user = await _confirm_with_almox(session, user.id, password, request_id=request_id, ip_address=ip_address, user_agent=user_agent)
+        return await _open_session(session, user, request_id=request_id, ip_address=ip_address, user_agent=user_agent)
     if is_locked(user):
         await repository.create_security_event(session, "LOGIN_FAILED", actor_user_id=user.id, target_user_id=user.id, request_id=request_id, ip_address=ip_address, user_agent=user_agent, success=False, details={"reason": "locked"})
         await session.commit()
@@ -106,6 +112,38 @@ async def login(
     if password_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
         user.password_changed_at = utcnow()
+    return await _open_session(session, user, request_id=request_id, ip_address=ip_address, user_agent=user_agent)
+
+
+async def _confirm_with_almox(session: AsyncSession, user_id: int, password: str, *, request_id: str | None, ip_address: str | None, user_agent: str | None) -> User:
+    """Devolve o usuario travado e liberado para receber sessao, ou levanta."""
+    origin = {"request_id": request_id, "ip_address": ip_address, "user_agent": user_agent}
+
+    async def refuse(target: int | None, reason: str, code: str = error_codes.INVALID_CREDENTIALS, message: str = "Usuario ou senha invalidos."):
+        await repository.create_security_event(session, "LOGIN_FAILED", actor_user_id=target, target_user_id=target, success=False, details={"reason": reason}, **origin)
+        await session.commit()
+        raise AuthenticationError(code, message)
+
+    since = await repository.db_now(session)
+    await session.commit()  # nao segurar conexao do pool durante o HTTP
+    result = await login_client.conferir_credenciais(user_id, password, request_id=request_id)
+    if result.resultado == "BLOQUEADA":
+        await refuse(user_id, "bloqueada", error_codes.ACCOUNT_LOCKED, "Conta temporariamente bloqueada.")
+    if result.resultado != "OK":
+        await refuse(user_id, result.resultado.lower())
+
+    # o lock e o mesmo da revogacao: ou o evento dela ja aparece aqui, ou ela vem depois e derruba a sessao nova
+    user = await repository.lock_user(session, user_id)
+    if user is None or not user.active or await repository.revoked_by_almox_since(session, user_id, since):
+        await refuse(user and user.id, "changed_concurrently")
+    if not verify_password(password, user.password_hash):
+        user.password_hash = rehash_sem_politica(password)
+        user.password_changed_at = utcnow()
+    return user
+
+
+async def _open_session(session: AsyncSession, user: User, *, request_id: str | None, ip_address: str | None, user_agent: str | None) -> TokenResponse:
+    settings = get_settings()
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = utcnow()

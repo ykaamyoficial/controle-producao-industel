@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from api.app.core import error_codes
+from api.app.core.config import get_settings
 from api.app.core.exceptions import ApiError
 from api.app.modules.auth import repository
 from api.app.modules.auth.models import Permission, Role, RolePermission, User, UserRole
@@ -49,7 +50,13 @@ async def update_me(session: AsyncSession, actor: User, payload: MeUpdate) -> Us
     return await get_user(session, actor.id)
 
 
+def _ensure_password_is_local() -> None:
+    if get_settings().almox_login_enabled:
+        raise ApiError(error_codes.PASSWORD_MANAGED_BY_ALMOX, "A senha agora e alterada no Almox+.", status_code=409)
+
+
 async def change_my_password(session: AsyncSession, actor: User, payload: ChangePassword) -> User:
+    _ensure_password_is_local()
     if not verify_password(payload.current_password, actor.password_hash):
         raise ApiError(error_codes.INVALID_CREDENTIALS, "A senha atual esta incorreta.", status_code=400)
     validate_password_policy(payload.new_password)
@@ -206,6 +213,7 @@ async def delete_user(session: AsyncSession, user_id: int, actor: User) -> None:
 
 
 async def reset_password(session: AsyncSession, user_id: int, password: str, actor: User, revoke_sessions: bool) -> User:
+    _ensure_password_is_local()
     user = await get_user(session, user_id)
     user.password_hash = hash_password(password)
     user.password_changed_at = utcnow()

@@ -44,7 +44,7 @@ class ApiFoundationTests(unittest.TestCase):
         get_engine.cache_clear()
 
     def test_f0_versions(self):
-        self.assertEqual(API_VERSION, "0.14.0")
+        self.assertEqual(API_VERSION, "0.15.0")
         self.assertEqual(MINIMUM_DESKTOP_VERSION, "2.10.0")
 
     def test_health_check(self):

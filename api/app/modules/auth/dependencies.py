@@ -8,6 +8,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.core import error_codes
+from api.app.core.config import get_settings
 from api.app.core.exceptions import ApiError, AuthenticationError, PermissionDeniedError
 from api.app.database.session import get_db_session
 from api.app.modules.almox_integration.service_auth import veio_de_proxy
@@ -29,6 +30,11 @@ async def ensure_session_active(session: AsyncSession, user_id: int, payload: Ma
     sid = payload.get("sid")
     if sid is not None and not await repository.session_family_active(session, user_id, int(sid)):
         raise AuthenticationError(error_codes.TOKEN_REVOKED, "Sessao expirada ou revogada.")
+
+
+def _must_change_password(user: User) -> bool:
+    # com o login central a senha e trocada no Almox+: cobrar aqui deixaria a pessoa presa
+    return bool(user.password_must_change) and not get_settings().almox_login_enabled
 
 
 async def get_current_user(
@@ -54,7 +60,7 @@ async def get_current_user(
     # Inativo segue adiante para receber ACCOUNT_INACTIVE.
     if (
         user.active
-        and user.password_must_change
+        and _must_change_password(user)
         and not path.startswith(PASSWORD_CHANGE_FREE_PREFIX)
         and path not in PASSWORD_CHANGE_FREE_PATHS
     ):
@@ -131,7 +137,7 @@ async def get_current_user_ws(websocket: WebSocket, session: AsyncSession) -> tu
             await ensure_session_active(session, user.id, payload)
     except Exception:
         return None
-    if user is None or not user.active or (user.password_must_change and not service_token):
+    if user is None or not user.active or (not service_token and _must_change_password(user)):
         return None
     expires_at = payload.get("exp")
     if not isinstance(expires_at, (int, float)):
