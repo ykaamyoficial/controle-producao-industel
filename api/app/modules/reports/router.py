@@ -14,10 +14,11 @@ from api.app.modules.auth.dependencies import require_all_permissions, require_p
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW, PRODUCTION_VIEW, PROPOSALS_VIEW, REPORTS_EXPORT
 from api.app.modules.reports.dashboard import dashboard, dashboard_rows
+from api.app.modules.reports.executive import executive_dashboard
 from api.app.modules.reports.export import attachment_response, csv_bytes, pdf_bytes, report_csv_response
 from api.app.modules.reports.fiscal import fiscal_report
 from api.app.modules.reports.operational import AREAS, operational_report
-from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, DashboardResponse, DashboardRow, ExportFormat, ReportResponse
+from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, DashboardResponse, DashboardRow, ExecutiveResponse, ExportFormat, ReportResponse
 from api.app.modules.reports.selection import SELECTION_COLUMNS, selection_rows
 
 
@@ -155,3 +156,18 @@ async def get_dashboard_rows(
     actor: User = Depends(require_permission(PROPOSALS_VIEW)),
 ):
     return await dashboard_rows(session, actor, source, key)
+
+
+@router.get("/executive", response_model=ExecutiveResponse)
+async def get_executive_dashboard(
+    proposta: str = Query("", max_length=180),
+    cliente: str = Query("", max_length=180),
+    obra_site: str = Query("", max_length=180),
+    lote: str = Query("", max_length=180),
+    area: str = Query("", max_length=180),
+    status: str = Query("", max_length=180),
+    session: AsyncSession = Depends(get_db_session),
+    actor: User = Depends(require_permission(PROPOSALS_VIEW)),
+):
+    filtros = {"proposta": proposta, "cliente": cliente, "obra_site": obra_site, "lote": lote, "area": area, "status": status}
+    return await executive_dashboard(session, actor, filtros)

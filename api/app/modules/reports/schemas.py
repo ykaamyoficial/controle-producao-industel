@@ -58,3 +58,41 @@ class DashboardRow(BaseModel):
     location: str
     status_label: str
     date: date | None
+
+
+class ExecCard(BaseModel):
+    key: str
+    title: str
+    value: str | None  # None = sem permissao
+    unit: str = ""
+
+
+class ExecArea(BaseModel):
+    area: str
+    count: int | None
+    weight_kg: str | None
+
+
+class ExecClient(BaseModel):
+    customer_name: str
+    proposals: int
+    weight_kg: str
+
+
+class ExecAlert(BaseModel):
+    proposal_id: int
+    proposal_number: str
+    customer_name: str
+    deadline: date
+    message: str
+
+
+class ExecutiveResponse(BaseModel):
+    operational_cards: list[ExecCard]
+    fiscal_cards: list[ExecCard]
+    areas: list[ExecArea]
+    ranking: list[ExecClient]
+    alerts: list[ExecAlert]
+    alerts_total: int
+    warnings: list[str]
+    generated_at: datetime
