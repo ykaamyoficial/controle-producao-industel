@@ -6,9 +6,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.database.session import get_db_session
-from api.app.modules.auth.dependencies import require_permission
+from api.app.modules.auth.dependencies import require_superuser
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import AUDIT_VIEW
 from api.app.modules.security_events import service
 from api.app.modules.security_events.schemas import SecurityEventList, SecurityEventOut
 
@@ -27,7 +26,7 @@ async def list_security_events(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_permission(AUDIT_VIEW)),
+    _actor: User = Depends(require_superuser),
 ):
     return await service.list_events(
         session,
@@ -43,5 +42,5 @@ async def list_security_events(
 
 
 @router.get("/{event_id}", response_model=SecurityEventOut)
-async def get_security_event(event_id: int, session: AsyncSession = Depends(get_db_session), _actor: User = Depends(require_permission(AUDIT_VIEW))):
+async def get_security_event(event_id: int, session: AsyncSession = Depends(get_db_session), _actor: User = Depends(require_superuser)):
     return await service.get_event(session, event_id)

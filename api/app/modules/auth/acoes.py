@@ -81,7 +81,7 @@ ACTIONS: tuple[ActionDef, ...] = (
     _acao("users", "acessos", "Definir perfis e permissões de pessoas", "Libera definir o que cada pessoa pode fazer.", p.USERS_MANAGE_PERMISSIONS),
     _ver("roles", "Ver perfis e permissões", "Libera consultar perfis e permissões.", p.ROLES_VIEW, p.PERMISSIONS_VIEW),
     _acao("roles", "editar", "Criar e editar perfis", "Libera criar perfis e mudar o que cada um permite.", p.ROLES_CREATE, p.ROLES_UPDATE, p.ROLES_MANAGE_PERMISSIONS),
-    _ver("audit", "Ver a auditoria de segurança", "Libera consultar a auditoria de segurança.", p.AUDIT_VIEW),
+    _ver("audit", "Ver o histórico", "Libera consultar o histórico das propostas e das atualizações. A auditoria de segurança é só do administrador.", p.AUDIT_VIEW),
     ActionDef("system.administrar", "Administrar a API e o Nomus", "Libera administrar a API e a ligação com o Nomus.", "system", "area", None, (p.SYSTEM_ADMIN,)),
     ActionDef("system.manutencao", "Ligar o modo de manutenção", "Libera ligar e desligar o modo de manutenção.", "system", "action", None, (p.SYSTEM_MAINTENANCE_MANAGE,)),
     ActionDef("updates.administrar", "Publicar atualizações do desktop", "Libera publicar atualizações do programa de computador.", "updates", "area", None, (p.UPDATES_MANAGE,)),
