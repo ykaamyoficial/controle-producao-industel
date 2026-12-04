@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import Select, and_, case, exists, func, or_, select, text
@@ -1179,14 +1179,18 @@ def _expedition_display_status(proposal: Proposal) -> str:
     return "EM_SEPARACAO"
 
 
-def _expedition_sort_key_sql():
-    """Espelho SQL de `_expedition_sort_key` / `_expedition_display_status`."""
-    status = func.coalesce(
+def _expedition_status_sql():
+    """Espelho SQL de `_expedition_display_status`."""
+    return func.coalesce(
         func.nullif(Proposal.shipping_status, ""),
         case((Proposal.current_status.in_(tuple(_EXPEDITION_SORT_ORDER)), Proposal.current_status), else_=None),
         "EM_SEPARACAO",
     )
-    return case(_EXPEDITION_SORT_ORDER, value=status, else_=99)
+
+
+def _expedition_sort_key_sql():
+    """Espelho SQL de `_expedition_sort_key`."""
+    return case(_EXPEDITION_SORT_ORDER, value=_expedition_status_sql(), else_=99)
 
 
 def _expedition_listable_clause(item=ExpeditionItem):
@@ -1203,7 +1207,7 @@ def _expedition_listable_clause(item=ExpeditionItem):
     )
 
 
-async def list_expedition_proposals(session: AsyncSession, *, search: str | None, limit: int, offset: int) -> PaginatedExpeditionResponse:
+async def list_expedition_proposals(session: AsyncSession, *, search: str | None, limit: int, offset: int, status: str | None = None) -> PaginatedExpeditionResponse:
     # Somente leitura: ExpeditionItem e materializado na escrita / backfill
     # (derived_sync). Filtro, ordenacao e paginacao rodam no SQL; relacoes so
     # sao carregadas para a pagina devolvida.
@@ -1211,6 +1215,8 @@ async def list_expedition_proposals(session: AsyncSession, *, search: str | None
     search_clause = _proposal_search_clause(search, include_invoices=True)
     if search_clause is not None:
         conditions.append(search_clause)
+    if status:
+        conditions.append(_expedition_status_sql() == status.strip().upper())
     total = (await session.execute(select(func.count()).select_from(Proposal).where(*conditions))).scalar_one()
     page_ids = list((await session.execute(
         select(Proposal.id)

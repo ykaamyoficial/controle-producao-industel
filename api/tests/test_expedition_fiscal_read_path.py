@@ -198,6 +198,16 @@ class ExpeditionFiscalReadPathTests(unittest.TestCase):
 
         asyncio.run(go())
 
+    def test_lista_expedicao_filtra_por_status(self):
+        self._build_scenario()
+        todas = self._shipping_list(limit=200)["items"]
+        for status in {linha["shipping_status"] for linha in todas}:
+            corpo = self._shipping_list(limit=200, status=status)
+            esperado = [linha["proposal_number"] for linha in todas if linha["shipping_status"] == status]
+            self.assertEqual([linha["proposal_number"] for linha in corpo["items"]], esperado)
+            self.assertEqual(corpo["total"], len(esperado))
+        self.assertEqual(self._shipping_list(status="INEXISTENTE")["total"], 0)
+
     def test_fiscal_filtros_novos(self):
         ids = self._build_scenario()
         self.assertEqual(self._nums(self._fiscal_list(proposal_id=ids["A"])), ["EXP-A"])
