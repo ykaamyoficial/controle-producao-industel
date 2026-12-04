@@ -58,6 +58,7 @@ async def create_role(session: AsyncSession, payload: RoleCreate, actor: User) -
         description=payload.description.strip() if payload.description else None,
         active=payload.active,
         system_role=False,
+        permissions=[],  # sem a colecao iniciada, perfil criado sem permissao estourava ao serializar
     )
     for permission_id in payload.permission_ids:
         permission = await repository.get_permission(session, permission_id)
@@ -116,6 +117,23 @@ async def remove_permission(session: AsyncSession, role_id: int, permission_id: 
         "PERMISSION_REMOVED",
         actor_user_id=actor.id,
         details={"role_id": role.id, "permission_id": permission.id},
+    )
+    await session.commit()
+    return await get_role(session, role.id)
+
+
+async def replace_permissions(session: AsyncSession, role_id: int, permission_codes: list[str], actor: User) -> Role:
+    role = await get_role(session, role_id)
+    if role.system_role or role.code.startswith("desktop_user_"):
+        raise ApiError(error_codes.PERMISSION_DENIED, "Este perfil e mantido pelo sistema e nao pode ser alterado aqui.", status_code=409)
+    codes = sorted({code.strip() for code in permission_codes})
+    found = (await session.execute(select(Permission).where(Permission.code.in_(codes), Permission.active.is_(True)))).scalars().all()
+    missing = sorted(set(codes) - {permission.code for permission in found})
+    if missing:
+        raise ApiError(error_codes.PERMISSION_NOT_FOUND, f"Permissao inexistente: {', '.join(missing)}.", status_code=404)
+    role.permissions = list(found)
+    await repository.create_security_event(
+        session, "ROLE_PERMISSIONS_REPLACED", actor_user_id=actor.id, details={"role_id": role.id, "permission_codes": codes}
     )
     await session.commit()
     return await get_role(session, role.id)

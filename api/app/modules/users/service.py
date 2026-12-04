@@ -113,7 +113,8 @@ async def get_user(session: AsyncSession, user_id: int) -> User:
 
 
 async def create_user(session: AsyncSession, payload: UserCreate, actor: User) -> User:
-    if not payload.is_superuser and payload.permission_codes is None and not payload.role_ids:
+    has_codes = any(code.strip() for code in payload.permission_codes or [])
+    if not payload.is_superuser and not has_codes and not payload.role_ids:
         raise ApiError(error_codes.PERMISSION_DENIED, "Informe pelo menos uma role ou permissao para o usuario.", status_code=422)
     if payload.is_superuser or payload.role_ids or payload.permission_codes is not None:
         _ensure_can_manage_permissions(actor)
@@ -281,10 +282,11 @@ async def _replace_non_managed_roles(session: AsyncSession, user: User, role_ids
     await _assign_roles_by_id(session, user, role_ids)
 
 
-async def _replace_managed_user_role(session: AsyncSession, user: User, permission_codes: list[str]) -> Role:
+async def _replace_managed_user_role(session: AsyncSession, user: User, permission_codes: list[str]) -> Role | None:
     unique_codes = sorted({code.strip() for code in permission_codes if code and code.strip()})
     if not unique_codes:
-        raise ApiError(error_codes.PERMISSION_DENIED, "Usuario deve possuir pelo menos uma permissao.", status_code=422)
+        await _remove_managed_user_role(session, user)
+        return None
     permissions = (
         await session.execute(select(Permission).where(Permission.code.in_(unique_codes), Permission.active.is_(True)))
     ).scalars().all()
@@ -314,6 +316,18 @@ async def _replace_managed_user_role(session: AsyncSession, user: User, permissi
     await _ensure_role_attached(session, user, role)
     await session.flush()
     return role
+
+
+async def _remove_managed_user_role(session: AsyncSession, user: User) -> None:
+    """Zera as permissoes individuais: solta o perfil gerenciado e esvazia o registro dele, que fica."""
+    await session.flush()
+    role_id = (await session.execute(select(Role.id).where(Role.code == _managed_role_code(user.id)))).scalar_one_or_none()
+    if role_id is None:
+        return
+    await session.execute(delete(UserRole).where(UserRole.user_id == user.id, UserRole.role_id == role_id))
+    await session.execute(delete(RolePermission).where(RolePermission.role_id == role_id))
+    # a colecao em memoria ficou velha: sem expirar, a resposta repetiria o perfil removido
+    session.expire(user, ["roles"])
 
 
 async def _ensure_role_attached(session: AsyncSession, user: User, role: Role) -> None:

@@ -19,6 +19,11 @@ class RoleUpdate(BaseModel):
     active: bool | None = None
 
 
+class RolePermissionsReplace(BaseModel):
+    # obrigatorio: corpo sem o campo nao pode limpar o perfil
+    permission_codes: list[str] = Field(max_length=500)
+
+
 class RoleDetail(RoleOut):
     description: str | None = None
     system_role: bool

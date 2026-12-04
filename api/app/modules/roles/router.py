@@ -8,7 +8,7 @@ from api.app.modules.auth.dependencies import require_permission
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import PERMISSIONS_VIEW, ROLES_CREATE, ROLES_MANAGE_PERMISSIONS, ROLES_UPDATE, ROLES_VIEW
 from api.app.modules.roles import service
-from api.app.modules.roles.schemas import ActionCatalogOut, PermissionList, RoleCreate, RoleDetail, RoleList, RoleUpdate
+from api.app.modules.roles.schemas import ActionCatalogOut, PermissionList, RoleCreate, RoleDetail, RoleList, RolePermissionsReplace, RoleUpdate
 
 
 router = APIRouter(tags=["roles"])
@@ -37,6 +37,11 @@ async def update_role(role_id: int, payload: RoleUpdate, session: AsyncSession =
 @router.post("/roles/{role_id}/permissions", response_model=RoleDetail)
 async def assign_permission(role_id: int, permission_id: int, session: AsyncSession = Depends(get_db_session), actor: User = Depends(require_permission(ROLES_MANAGE_PERMISSIONS))):
     return service.role_detail(await service.assign_permission(session, role_id, permission_id, actor))
+
+
+@router.put("/roles/{role_id}/permissions", response_model=RoleDetail)
+async def replace_permissions(role_id: int, payload: RolePermissionsReplace, session: AsyncSession = Depends(get_db_session), actor: User = Depends(require_permission(ROLES_MANAGE_PERMISSIONS))):
+    return service.role_detail(await service.replace_permissions(session, role_id, payload.permission_codes, actor))
 
 
 @router.delete("/roles/{role_id}/permissions/{permission_id}", response_model=RoleDetail)
