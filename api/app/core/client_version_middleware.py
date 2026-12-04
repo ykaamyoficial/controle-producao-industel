@@ -57,7 +57,8 @@ def is_exempt(path: str) -> bool:
 class ClientVersionMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
-        if request.method.upper() == "OPTIONS" or is_exempt(path):
+        # o backend do Almox+ nao e um Desktop; isto nao e barreira de seguranca, a autenticacao continua valendo
+        if request.method.upper() == "OPTIONS" or is_exempt(path) or request.headers.get("X-Client-Kind") == "almox":
             return await call_next(request)
 
         settings = get_settings()

@@ -14,6 +14,10 @@ from api.app.core.config import get_settings
 from api.app.core.exceptions import AuthenticationError
 
 
+SERVICE_ACTOR = "almox"
+SERVICE_TOKEN_SECONDS = 300
+
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -55,6 +59,25 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if payload.get("type") != "access" or not payload.get("sub"):
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     return payload
+
+
+def create_service_token(user_id: int) -> tuple[str, datetime]:
+    """Token curto com que o backend do Almox+ age como um usuario: sem `sid` (nao ha sessao) e com
+    `act`, que so vale em chamada direta pela rede interna (ver `get_current_user`)."""
+    settings = get_settings()
+    issued_at = utcnow().replace(microsecond=0)
+    expires_at = issued_at + timedelta(seconds=SERVICE_TOKEN_SECONDS)
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "jti": uuid.uuid4().hex,
+        "iat": int(issued_at.timestamp()),
+        "exp": int(expires_at.timestamp()),
+        "type": "access",
+        "act": SERVICE_ACTOR,
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256"), expires_at
 
 
 def create_notifier_token(user_id: int, device_id: int) -> tuple[str, datetime]:

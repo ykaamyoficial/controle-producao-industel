@@ -147,6 +147,9 @@ async def refresh(session: AsyncSession, refresh_token: str, *, request_id: str 
         # 503 porque o desktop 2.10.2 apaga a sessao local em qualquer outra recusa.
         raise ApiError(error_codes.REFRESH_IN_PROGRESS, "Renovacao ja em andamento. Tente novamente.", status_code=503)
     if auth_session.revoked_at is not None:
+        if (auth_session.revoke_reason or "").startswith("almox_"):
+            # revogacao pedida pelo Almox+ (desativacao, troca de senha): nao e roubo de token
+            raise AuthenticationError(error_codes.TOKEN_REVOKED, "Sessao expirada ou revogada.")
         if auth_session.revoke_reason == "reuse_detected":
             # Familia ja revogada por reuso: e o MESMO token morto sendo
             # apresentado de novo (ex.: agente em segundo plano que nao

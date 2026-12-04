@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.app.core import error_codes
 from api.app.core.exceptions import ApiError, AuthenticationError, PermissionDeniedError
 from api.app.database.session import get_db_session
+from api.app.modules.almox_integration.service_auth import veio_de_proxy
 from api.app.modules.auth import repository
 from api.app.modules.auth.models import User
 from api.app.modules.auth.service import effective_permissions
-from api.app.modules.auth.tokens import decode_access_token
+from api.app.modules.auth.tokens import SERVICE_ACTOR, decode_access_token
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -38,9 +39,16 @@ async def get_current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token ausente ou invalido.")
     payload = decode_access_token(credentials.credentials)
+    service_token = payload.get("act") == SERVICE_ACTOR
+    # token de servico so vale em chamada direta do backend do Almox+, nunca pela internet
+    if service_token and veio_de_proxy(request.headers):
+        raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     user = await repository.get_user_by_id(session, int(payload["sub"]))
     if user is None:
         raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
+    if service_token:
+        # sem sessao para conferir e sem troca obrigatoria; usuario inativo continua barrado adiante
+        return user
     await ensure_session_active(session, user.id, payload)
     path = request.url.path
     # Inativo segue adiante para receber ACCOUNT_INACTIVE.
@@ -115,12 +123,15 @@ async def get_current_user_ws(websocket: WebSocket, session: AsyncSession) -> tu
         return None
     try:
         payload = decode_access_token(token)
+        service_token = payload.get("act") == SERVICE_ACTOR
+        if service_token and veio_de_proxy(websocket.headers):
+            return None
         user = await repository.get_user_by_id(session, int(payload["sub"]))
-        if user is not None:
+        if user is not None and not service_token:
             await ensure_session_active(session, user.id, payload)
     except Exception:
         return None
-    if user is None or not user.active or user.password_must_change:
+    if user is None or not user.active or (user.password_must_change and not service_token):
         return None
     expires_at = payload.get("exp")
     if not isinstance(expires_at, (int, float)):

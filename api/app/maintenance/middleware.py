@@ -33,6 +33,9 @@ MAINTENANCE_ALLOWLIST_PREFIXES: tuple[str, ...] = (
     "/api/v1/system/maintenance",  # GET publico + /system/maintenance/admin/* (RBAC interno)
     "/api/v1/system/compatibility",
     "/api/v1/updates",  # discovery/manifest/package (Fase 12) + admin (RBAC interno)
+    # Credencial entre servidores do Almox+: a manutencao barra o negocio, nao o token nem a revogacao.
+    "/api/v1/integrations/almox/token",
+    "/api/v1/integrations/almox/users",
 )
 
 

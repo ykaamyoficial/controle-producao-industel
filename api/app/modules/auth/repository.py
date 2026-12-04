@@ -92,11 +92,36 @@ async def create_security_event(
     return event
 
 
-async def lock_user(session: AsyncSession, user_id: int) -> None:
+async def lock_user(session: AsyncSession, user_id: int) -> User | None:
     """Serializa renovacao e revogacao: em READ COMMITTED o UPDATE da revogacao nao enxerga a
     sessao que um refresh ainda aberto inseriu. Pegar antes de travar qualquer linha de sessao.
     FOR NO KEY UPDATE para nao colidir com o lock que as chaves estrangeiras poem no usuario."""
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    stmt = (
+        select(User)
+        .options(selectinload(User.roles).selectinload(Role.permissions))
+        .where(User.id == user_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalars().first()
+
+
+async def db_now(session: AsyncSession) -> datetime:
+    """Relogio do banco no instante da chamada (``now()`` ficaria parado no inicio da transacao)."""
+    return (await session.execute(select(func.clock_timestamp()))).scalar_one()
+
+
+async def revoked_by_almox_since(session: AsyncSession, user_id: int, desde: datetime) -> bool:
+    stmt = (
+        select(SecurityEvent.id)
+        .where(
+            SecurityEvent.event_type == "SESSIONS_REVOKED_BY_ALMOX",
+            SecurityEvent.target_user_id == user_id,
+            SecurityEvent.created_at >= desde,
+        )
+        .limit(1)
+    )
+    return (await session.execute(stmt)).first() is not None
 
 
 async def revoke_user_sessions(session: AsyncSession, user_id: int, reason: str) -> None:
