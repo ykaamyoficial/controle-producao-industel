@@ -6121,6 +6121,23 @@ def _galvanization_load_summary(load: GalvanizationLoad) -> GalvanizationLoadSum
     )
 
 
+def galvanization_proposal_totals(items) -> dict:
+    """Pesos, pendencias e status de uma proposta dentro de uma carga (itens ativos dela)."""
+    coverage = calculate_weight_coverage(item.sent_weight for item in items)
+    returned_weight = sum(((item.returned_weight or Decimal("0")) for item in items), Decimal("0")).quantize(Decimal("0.0001"))
+    pending_count = sum(1 for item in items if item.returned_quantity < item.sent_quantity)
+    return {
+        "sent_weight": coverage.known_weight,
+        "returned_weight": returned_weight,
+        "pending_weight": (coverage.known_weight - returned_weight).quantize(Decimal("0.0001")),
+        "item_count": len(items),
+        "pending_item_count": pending_count,
+        "status": "RETORNADO" if pending_count == 0 else ("RETORNO_PARCIAL" if any(item.returned_quantity > 0 for item in items) else "AGUARDANDO_RETORNO"),
+        "weight_known_items": coverage.known_items,
+        "weight_total_items": coverage.total_items,
+    }
+
+
 def _galvanization_load_detail(
     load: GalvanizationLoad,
     *,
@@ -6133,11 +6150,6 @@ def _galvanization_load_detail(
     for proposal_id in sorted({item.proposal_id for item in load.items if item.active}):
         proposal_items = [item for item in load.items if item.active and item.proposal_id == proposal_id]
         proposal = proposal_items[0].proposal
-        coverage = calculate_weight_coverage(item.sent_weight for item in proposal_items)
-        sent_weight = coverage.known_weight
-        returned_weight = sum(((item.returned_weight or Decimal("0")) for item in proposal_items), Decimal("0")).quantize(Decimal("0.0001"))
-        pending_weight = (sent_weight - returned_weight).quantize(Decimal("0.0001"))
-        pending_count = sum(1 for item in proposal_items if item.returned_quantity < item.sent_quantity)
         proposals.append(
             {
                 "proposal_id": proposal.id,
@@ -6146,14 +6158,7 @@ def _galvanization_load_detail(
                 "proposal_number": proposal.proposal_number,
                 "customer_name": proposal.customer_name,
                 "project_name": proposal.project_name,
-                "sent_weight": sent_weight,
-                "returned_weight": returned_weight,
-                "pending_weight": pending_weight,
-                "item_count": len(proposal_items),
-                "pending_item_count": pending_count,
-                "status": "RETORNADO" if pending_count == 0 else ("RETORNO_PARCIAL" if any(item.returned_quantity > 0 for item in proposal_items) else "AGUARDANDO_RETORNO"),
-                "weight_known_items": coverage.known_items,
-                "weight_total_items": coverage.total_items,
+                **galvanization_proposal_totals(proposal_items),
             }
         )
     history = [

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.modules.logistics.calendar_rules import LOCAL_TZ
 from api.app.modules.proposals import service as proposals
-from api.app.modules.proposals.models import Proposal, ProposalItem
+from api.app.modules.proposals.models import GalvanizationLoad, GalvanizationLoadItem, Proposal, ProposalItem
 from api.app.modules.proposals.number_lookup import number_search_matches
 from api.app.modules.reports.labels import area_status_label, load_status_label, status_label
 from api.app.modules.reports.schemas import ReportCard, ReportColumn, ReportResponse
@@ -156,41 +157,59 @@ async def _warehouse_rows(session: AsyncSession, filtros) -> tuple[list[dict], b
     return rows, len(found) > LIMITE_RELATORIO
 
 
+def _group_galvanization(found) -> list[dict]:
+    """Uma linha por (carga, proposta), na ordem em que a consulta devolve os itens."""
+    groups: dict[tuple[int, int], list] = {}
+    for item in found:
+        groups.setdefault((item.load_id, item.proposal_id), []).append(item)
+    rows = []
+    for (load_id, proposal_id), items in groups.items():
+        head = items[0]
+        totals = proposals.galvanization_proposal_totals(items)
+        rows.append(
+            {
+                "proposta": head.proposal_number,
+                "cliente": head.customer_name,
+                "status_galvanizacao": area_status_label("GALVANIZACAO", totals["status"]),
+                "carga_id": load_id,
+                "status_carga": load_status_label(head.load_status),
+                "obra_site": head.project_name or "",
+                "peso_enviado": number_text(totals["sent_weight"]),
+                "lote": head.lot or "",
+                "data_envio_galv": datetime_br(head.sent_at),
+                "data_prevista_retorno": date_br(head.expected_return_date),
+                "data_retorno": datetime_br(head.returned_at),
+                "peso_retornado": number_text(totals["returned_weight"]),
+                "peso_pendente": number_text(totals["pending_weight"]),
+                "proposal_id": proposal_id,
+                "load_id": load_id,
+                "_status": totals["status"],
+                "_status_carga": head.load_status,
+            }
+        )
+    return rows
+
+
 async def _galvanization_rows(session: AsyncSession, filtros) -> tuple[list[dict], bool]:
-    page = await proposals.list_galvanization_loads(session, status=None, search=None, limit=LIMITE_RELATORIO, offset=0)
-    load_ids = [load.id for load in page.items]
-    rows: list[dict] = []
-    # shortcut: uma consulta de detalhe por carga; agregar no SQL se o numero de cargas pesar.
-    for load_id in load_ids:
-        # a lista deixa as cargas na sessao com relacoes bloqueadas; o detalhe precisa recarregar.
-        session.expunge_all()
-        load = await proposals.get_galvanization_load_detail(session, load_id)
-        lots = dict((await session.execute(select(Proposal.id, Proposal.lot).where(Proposal.id.in_([p.proposal_id for p in load.proposals])))).all())
-        for entry in load.proposals:
-            rows.append(
-                {
-                    "proposta": entry.proposal_number,
-                    "cliente": entry.customer_name,
-                    "status_galvanizacao": area_status_label("GALVANIZACAO", entry.status),
-                    "carga_id": load.id,
-                    "status_carga": load_status_label(load.status),
-                    "obra_site": entry.project_name or "",
-                    "peso_enviado": number_text(entry.sent_weight),
-                    "lote": lots.get(entry.proposal_id) or "",
-                    "data_envio_galv": datetime_br(load.sent_at),
-                    "data_prevista_retorno": date_br(load.expected_return_date),
-                    "data_retorno": datetime_br(load.returned_at),
-                    "peso_retornado": number_text(entry.returned_weight),
-                    "peso_pendente": number_text(entry.pending_weight),
-                    "proposal_id": entry.proposal_id,
-                    "load_id": load.id,
-                    "_status": entry.status,
-                    "_status_carga": load.status,
-                }
-            )
-        if len(rows) > LIMITE_RELATORIO:
-            break
-    return rows, page.total > LIMITE_RELATORIO
+    # duas consultas so de colunas, qualquer que seja o numero de cargas: carregar os objetos puxa o grafo inteiro.
+    active = GalvanizationLoad.active.is_(True)
+    newest = (GalvanizationLoad.created_at.desc(), GalvanizationLoad.id.desc())
+    total = (await session.execute(select(func.count()).select_from(GalvanizationLoad).where(active))).scalar_one()
+    page = select(GalvanizationLoad.id).where(active).order_by(*newest).limit(LIMITE_RELATORIO)
+    item = GalvanizationLoadItem
+    stmt = (
+        select(
+            item.load_id, item.proposal_id, item.sent_quantity, item.returned_quantity, item.sent_weight, item.returned_weight,
+            GalvanizationLoad.status.label("load_status"), GalvanizationLoad.sent_at, GalvanizationLoad.expected_return_date, GalvanizationLoad.returned_at,
+            Proposal.proposal_number, Proposal.customer_name, Proposal.project_name, Proposal.lot,
+        )
+        .join(GalvanizationLoad, GalvanizationLoad.id == item.load_id)
+        .join(Proposal, Proposal.id == item.proposal_id)
+        .where(item.active.is_(True), item.load_id.in_(page))
+        .order_by(*newest, item.proposal_id, item.id)
+    )
+    found = (await session.execute(stmt)).all()
+    return await asyncio.to_thread(_group_galvanization, found), total > LIMITE_RELATORIO
 
 
 async def _remanagement_rows(session: AsyncSession, filtros) -> tuple[list[dict], bool]:
@@ -351,4 +370,4 @@ def _apply_filters(rows: list[dict], filtros: Mapping[str, str]) -> Iterable[dic
 async def operational_report(session: AsyncSession, area: str, filtros: Mapping[str, str]) -> ReportResponse:
     code, title, columns, load, cards, warnings, _filename = AREAS[area]
     rows, truncated = await load(session, filtros)
-    return build_report(code, title, columns, list(_apply_filters(rows, filtros)), cards, warnings, truncated)
+    return await asyncio.to_thread(lambda: build_report(code, title, columns, list(_apply_filters(rows, filtros)), cards, warnings, truncated))

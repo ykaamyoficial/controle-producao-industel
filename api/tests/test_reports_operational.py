@@ -5,6 +5,9 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+from sqlalchemy import event
+
+from api.app.database.session import get_engine
 from api.tests import test_remanagement_rows as remanagement_rows
 from api.tests._reports_support import clone_proposal
 from api.tests._warehouse_support import WarehouseApiTestCase, _integration_enabled
@@ -110,6 +113,39 @@ class ReportsOperationalTests(WarehouseApiTestCase):
         (linha,) = expedicao["rows"]
         self.assertEqual((linha["proposta"], linha["total_itens"], linha["itens_pendentes"]), ("GAL-1", 1, "2"))
         self.assertEqual([c["title"] for c in expedicao["cards"]], ["Entregues completas", "Entregues parciais", "Pendentes entrega", "Itens pendentes", "Kg entregue atual"])
+
+    def _consultas(self, url):
+        executed = []
+
+        def count(*_args):
+            executed.append(1)
+
+        engine = get_engine().sync_engine
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            corpo = self._ok(self._request("GET", url))
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        return len(executed), corpo
+
+    def test_galvanizacao_agrupa_por_carga_e_consultas_nao_crescem(self):
+        proposta = self._make("GQ-1", items=4)
+        liberada = self._ok(self._request("POST", f"/api/v1/proposals/{proposta}/status", json={"version": 1, "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"}))
+        iniciada = self._ok(self._request("POST", f"/api/v1/production/proposals/{proposta}/start", json={"version": liberada["version"]}))
+        pronta = self._ok(self._request("POST", f"/api/v1/production/proposals/{proposta}/complete-items", json={"version": iniciada["version"]}))
+        itens = [item["id"] for item in pronta["items"]]
+
+        def carga(*ids):
+            body = {"driver_name": "Ze", "items": [{"proposal_item_id": i, "sent_quantity": "2.0000"} for i in ids]}
+            return self._ok(self._request("POST", "/api/v1/galvanization/loads", json=body))["id"]
+
+        primeira = carga(itens[0], itens[1])
+        com_uma, corpo = self._consultas(f"{BASE}/galvanization")
+        self.assertEqual([(r["load_id"], r["peso_enviado"], r["status_galvanizacao"]) for r in corpo["rows"]], [(primeira, "14", "Aguardando retorno")])
+        segunda, terceira = carga(itens[2]), carga(itens[3])
+        com_tres, corpo = self._consultas(f"{BASE}/galvanization")
+        self.assertEqual([r["load_id"] for r in corpo["rows"]], [terceira, segunda, primeira])
+        self.assertEqual(com_tres, com_uma)
 
     def _ok(self, response):
         self.assertLess(response.status_code, 300, response.text)
