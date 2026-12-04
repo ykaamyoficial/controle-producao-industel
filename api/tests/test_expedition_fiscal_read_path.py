@@ -226,6 +226,55 @@ class ExpeditionFiscalReadPathTests(unittest.TestCase):
         self.assertNotIn("EXP-C", self._nums(sem_retiradas))
         self.assertEqual(sem_retiradas["total"], 5)
 
+    def _relatorio(self, tipo, **params):
+        return self.client.get(f"/api/v1/reports/fiscal/{tipo}", params=params, headers=self.headers)
+
+    def _corpo(self, tipo, **params):
+        response = self._relatorio(tipo, **params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_rel_pendentes_e_por_cliente(self):
+        self._build_scenario()
+        pend = self._corpo("PENDENTES")
+        self.assertEqual(sorted(r["proposta"] for r in pend["rows"]), ["EXP-A", "EXP-D", "EXP-E", "EXP-F"])
+        critica = next(r for r in pend["rows"] if r["proposta"] == "EXP-D")
+        self.assertEqual((critica["alerta"], critica["status_fiscal"]), ("Pendência Fiscal Crítica | Entregue sem NF", "Falta emitir NF"))
+        self.assertEqual(next(r for r in pend["rows"] if r["proposta"] == "EXP-F")["alerta"], "Sem alerta")
+        self.assertTrue(critica["peso_pendente"].endswith(" kg"))
+        self.assertEqual([c["title"] for c in pend["cards"]], ["NF pendente", "NF parcial", "NF emitida", "Pendencia critica", "+7 dias sem emissão", "Peso conhecido pendente"])
+        self.assertEqual([c["value"] for c in pend["cards"]], ["4", "1", "1", "1", "0", "28"])
+        self.assertTrue(all(c["row_indexes"] == [] for c in pend["cards"]))
+        cli = self._corpo("POR_CLIENTE")
+        self.assertEqual(sum(int(r["propostas"]) for r in cli["rows"]), 6)
+        self.assertEqual(sum(int(r["falta_emitir"]) for r in cli["rows"]), 4)
+        self.assertEqual(cli["cards"][-1]["value"], "42")
+        periodo = self._corpo("POR_PERIODO")
+        self.assertEqual([(r["periodo"], r["propostas"]) for r in periodo["rows"]], [(datetime.now(UTC).strftime("%m/%Y"), 6)])
+
+    def test_rel_itens_emissoes_filtro_e_tipo_invalido(self):
+        ids = self._build_scenario()
+        self.assertEqual({r["numero_controle"] for r in self._corpo("EMISSOES")["rows"]}, {"1001", "1002"})
+        itens = self._corpo("ITENS_PENDENTES")["rows"]
+        self.assertTrue(itens)
+        self.assertTrue(all(r["status_item_fiscal"] != "Faturado" for r in itens))
+        self.assertEqual(self._corpo("PENDENTES", customer="beta")["total"], 1)
+        self.assertEqual(self._corpo("PENDENTES", status="NOTA_FISCAL_EMITIDA")["total"], 4)  # o tipo manda no status
+        self.assertEqual([r["proposta"] for r in self._corpo("CRITICAS")["rows"]], ["EXP-D"])
+        self.assertEqual(self._corpo("ENTREGUES_SEM_NF", customer="beta")["total"], 0)
+        self.assertEqual(self._corpo("EMITIDAS", alert="critica")["total"], 0)
+        antiga = datetime.now(UTC).date() - timedelta(days=40)
+        self._set_fiscal(ids["A"], entry_date=antiga)
+        self.assertEqual([r["proposta"] for r in self._corpo("MAIS_7_DIAS")["rows"]], ["EXP-A"])
+        self.assertEqual([r["proposta"] for r in self._corpo("PENDENTES", date_to=antiga.isoformat())["rows"]], ["EXP-A"])
+        periodos = [r["periodo"] for r in self._corpo("POR_PERIODO")["rows"]]
+        self.assertEqual(periodos, [antiga.strftime("%m/%Y"), datetime.now(UTC).strftime("%m/%Y")])
+        self.assertEqual(self._relatorio("NAO_EXISTE").status_code, 404)
+        self.assertEqual(self._relatorio("PENDENTES", alert="outro").status_code, 422)
+        arquivo = self._relatorio("PENDENTES/export")
+        self.assertIn("relatorio_fiscal.csv", arquivo.headers["content-disposition"])
+        self.assertTrue(arquivo.content.decode("utf-8-sig").startswith("Proposta;Cliente;Obra/Site;Status fiscal;"))
+
     def test_zz_dump(self):
         if not os.environ.get("FASE0_DUMP"):
             self.skipTest("dump manual")

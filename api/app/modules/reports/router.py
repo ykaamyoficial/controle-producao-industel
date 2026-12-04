@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -11,8 +12,9 @@ from api.app.core.exceptions import ApiError
 from api.app.database.session import get_db_session
 from api.app.modules.auth.dependencies import require_all_permissions, require_permission
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import EXPEDITION_VIEW, GALVANIZATION_VIEW, PRODUCTION_VIEW, PROPOSALS_VIEW, REPORTS_EXPORT
+from api.app.modules.auth.permissions import EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW, PRODUCTION_VIEW, PROPOSALS_VIEW, REPORTS_EXPORT
 from api.app.modules.reports.export import attachment_response, csv_bytes, pdf_bytes, report_csv_response
+from api.app.modules.reports.fiscal import fiscal_report
 from api.app.modules.reports.operational import AREAS, operational_report
 from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, ExportFormat, ReportResponse
 from api.app.modules.reports.selection import SELECTION_COLUMNS, selection_rows
@@ -105,3 +107,35 @@ def _register_operational(area: str, view_permission: str) -> None:
 
 for _area, _view in _OPERATIONAL_VIEW.items():
     _register_operational(_area, _view)
+
+
+def _fiscal_filters(
+    customer: str = Query("", max_length=180),
+    project: str = Query("", max_length=180),
+    status: str = Query("", max_length=60),
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    alert: Literal["", "critica", "7"] = Query(""),
+) -> dict:
+    return {"customer": customer, "project": project, "status": status, "date_from": date_from, "date_to": date_to, "alert": alert}
+
+
+@router.get("/fiscal/{report_type}", response_model=ReportResponse)
+async def get_fiscal_report(
+    report_type: str,
+    filtros: dict = Depends(_fiscal_filters),
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_permission(FISCAL_VIEW)),
+):
+    return await fiscal_report(session, report_type, filtros)
+
+
+@router.get("/fiscal/{report_type}/export")
+async def export_fiscal_report(
+    report_type: str,
+    filtros: dict = Depends(_fiscal_filters),
+    file_format: Literal["csv"] = Query("csv", alias="format"),
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_all_permissions(REPORTS_EXPORT, FISCAL_VIEW)),
+):
+    return await report_csv_response(await fiscal_report(session, report_type, filtros), "relatorio_fiscal.csv")
