@@ -7,11 +7,12 @@ caminho.
 Uso local:
     python scripts/exportar_usuarios_almox.py <pasta fora do repositorio>/usuarios.json
 
-Uso no conteiner (a imagem da API nao copia scripts/):
-    docker compose cp scripts/exportar_usuarios_almox.py api:/tmp/
-    docker compose exec -e PYTHONPATH=/app api python /tmp/exportar_usuarios_almox.py /tmp/usuarios.json
-    docker compose cp api:/tmp/usuarios.json <pasta fora do repositorio>
-    docker compose exec api rm /tmp/usuarios.json
+Uso no conteiner de producao (a imagem da API nao copia scripts/):
+    docker compose -f docker-compose.prod.yml cp scripts/exportar_usuarios_almox.py api:/tmp/
+    docker compose -f docker-compose.prod.yml exec -e PYTHONPATH=/app api python /tmp/exportar_usuarios_almox.py /tmp/usuarios.json
+    docker compose -f docker-compose.prod.yml cp api:/tmp/usuarios.json <pasta fora do repositorio>
+    docker compose -f docker-compose.prod.yml exec api rm /tmp/usuarios.json
+Depois de importar no Almox+, apague a exportacao da pasta fora do repositorio, e toda outra copia.
 """
 
 from __future__ import annotations
@@ -72,8 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         destino = validar_destino(args.saida)
         dados = montar_exportacao(asyncio.run(_ler_usuarios()), datetime.now(timezone.utc))
         # 0o600: no conteiner so o dono do processo le os hashes
-        with open(destino, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as arquivo:
-            json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        arquivo = open(destino, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600))
+        try:
+            with arquivo:
+                json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        except BaseException:
+            destino.unlink(missing_ok=True)  # pela metade ainda tem hashes
+            raise
     except (ValueError, OSError) as erro:
         print(erro, file=sys.stderr)
         return 1

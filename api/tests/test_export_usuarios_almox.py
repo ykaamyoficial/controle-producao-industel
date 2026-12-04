@@ -90,6 +90,23 @@ def test_saida_do_programa_nao_mostra_hash(tmp_path, capsys, monkeypatch):
     assert destino.read_bytes() == antes
 
 
+def test_erro_de_gravacao_apaga_o_arquivo_parcial(tmp_path, capsys, monkeypatch):
+    async def ler():
+        return [usuario(1)]
+
+    def grava_pela_metade(dados, arquivo, **_):
+        arquivo.write(HASH_FALSO)
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(exportar, "_ler_usuarios", ler)
+    monkeypatch.setattr(exportar.json, "dump", grava_pela_metade)
+    destino = tmp_path / "usuarios.json"
+    assert exportar.main([str(destino)]) == 1
+    assert not destino.exists()
+    tela = capsys.readouterr()
+    assert "argon2" not in tela.out + tela.err
+
+
 def test_hash_do_almox_confere_na_producao():
     # parametros do PasswordHash.recommended() (pwdlib) do Almox+
     almox = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4, hash_len=32, salt_len=16)
