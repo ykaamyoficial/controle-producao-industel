@@ -8,9 +8,10 @@ from sqlalchemy.orm import selectinload
 from api.app.core import error_codes
 from api.app.core.exceptions import ApiError
 from api.app.modules.auth import repository
+from api.app.modules.auth.acoes import action_catalog
 from api.app.modules.auth.models import Permission, Role, User
 from api.app.modules.auth.schemas import PermissionOut
-from api.app.modules.roles.schemas import PermissionList, RoleCreate, RoleDetail, RoleList, RoleUpdate
+from api.app.modules.roles.schemas import ActionCatalogOut, PermissionList, RoleCreate, RoleDetail, RoleList, RoleUpdate
 
 
 def _normalize_code(code: str) -> str:
@@ -118,6 +119,11 @@ async def remove_permission(session: AsyncSession, role_id: int, permission_id: 
     )
     await session.commit()
     return await get_role(session, role.id)
+
+
+async def list_actions(session: AsyncSession) -> ActionCatalogOut:
+    codes = (await session.execute(select(Permission.code).where(Permission.active.is_(True)))).scalars().all()
+    return ActionCatalogOut(areas=action_catalog(codes))
 
 
 async def list_permissions(session: AsyncSession, limit: int, offset: int) -> PermissionList:

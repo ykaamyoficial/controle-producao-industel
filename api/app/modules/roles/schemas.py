@@ -33,3 +33,23 @@ class RoleList(BaseModel):
 class PermissionList(BaseModel):
     items: list[PermissionOut]
     total: int
+
+
+class ActionOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    layer: str
+    tab: str | None = None
+    codes: list[str]
+    requires: list[str] = Field(default_factory=list)
+
+
+class ActionAreaOut(BaseModel):
+    key: str
+    label: str
+    actions: list[ActionOut]
+
+
+class ActionCatalogOut(BaseModel):
+    areas: list[ActionAreaOut]

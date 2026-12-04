@@ -92,6 +92,7 @@ def require_permission(permission: str) -> Callable:
             raise PermissionDeniedError()
         return current_user
 
+    dependency.__permissions__ = (permission,)
     return dependency
 
 
@@ -102,6 +103,7 @@ def require_any_permission(*required: str) -> Callable:
             raise PermissionDeniedError()
         return current_user
 
+    dependency.__permissions__ = required
     return dependency
 
 
@@ -112,6 +114,7 @@ def require_all_permissions(*required: str) -> Callable:
             raise PermissionDeniedError()
         return current_user
 
+    dependency.__permissions__ = required
     return dependency
 
 
