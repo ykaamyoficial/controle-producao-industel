@@ -13,10 +13,11 @@ from api.app.database.session import get_db_session
 from api.app.modules.auth.dependencies import require_all_permissions, require_permission
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import EXPEDITION_VIEW, FISCAL_VIEW, GALVANIZATION_VIEW, PRODUCTION_VIEW, PROPOSALS_VIEW, REPORTS_EXPORT
+from api.app.modules.reports.dashboard import dashboard, dashboard_rows
 from api.app.modules.reports.export import attachment_response, csv_bytes, pdf_bytes, report_csv_response
 from api.app.modules.reports.fiscal import fiscal_report
 from api.app.modules.reports.operational import AREAS, operational_report
-from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, ExportFormat, ReportResponse
+from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, DashboardResponse, DashboardRow, ExportFormat, ReportResponse
 from api.app.modules.reports.selection import SELECTION_COLUMNS, selection_rows
 
 
@@ -139,3 +140,18 @@ async def export_fiscal_report(
     _actor: User = Depends(require_all_permissions(REPORTS_EXPORT, FISCAL_VIEW)),
 ):
     return await report_csv_response(await fiscal_report(session, report_type, filtros), "relatorio_fiscal.csv")
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+async def get_dashboard(session: AsyncSession = Depends(get_db_session), actor: User = Depends(require_permission(PROPOSALS_VIEW))):
+    return await dashboard(session, actor)
+
+
+@router.get("/dashboard/rows", response_model=list[DashboardRow])
+async def get_dashboard_rows(
+    source: str = Query(..., max_length=20),
+    key: str = Query(..., max_length=60),
+    session: AsyncSession = Depends(get_db_session),
+    actor: User = Depends(require_permission(PROPOSALS_VIEW)),
+):
+    return await dashboard_rows(session, actor, source, key)

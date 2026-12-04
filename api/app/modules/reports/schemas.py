@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -33,3 +33,28 @@ class ReportResponse(BaseModel):
     total: int
     truncated: bool
     generated_at: datetime
+
+
+class DashboardNumber(BaseModel):
+    key: str
+    label: str
+    value: int | None  # None = sem permissao
+
+
+class DashboardResponse(BaseModel):
+    metrics: list[DashboardNumber]
+    areas: list[DashboardNumber]
+    statuses: list[DashboardNumber]
+    deadlines: list[DashboardNumber]
+    focus: str
+    generated_at: datetime
+
+
+class DashboardRow(BaseModel):
+    proposal_id: int
+    proposal_number: str
+    customer_name: str
+    project_name: str | None
+    location: str
+    status_label: str
+    date: date | None
