@@ -86,6 +86,11 @@ services:
       CHAT_STORAGE_ROOT: ${CHAT_STORAGE_ROOT:-/app/data/storage}
       AUDIT_SPOOL_DIR: ${AUDIT_SPOOL_DIR:-/app/data/audit_spool}
       MAINTENANCE_STATE_DIR: ${MAINTENANCE_STATE_DIR:-/app/data/system_state}
+      # Login central no Almox+: desligado por padrao; segredo diferente do de integracao.
+      ALMOX_LOGIN_ENABLED: ${ALMOX_LOGIN_ENABLED:-false}
+      ALMOX_INTERNAL_BASE_URL: ${ALMOX_INTERNAL_BASE_URL:-}
+      ALMOX_SERVICE_SECRET: ${ALMOX_SERVICE_SECRET:-}
+      ALMOX_SERVICE_SECRET_PREVIOUS: ${ALMOX_SERVICE_SECRET_PREVIOUS:-}
       # Flags de comportamento -- DESLIGADAS por padrao; ligar so por decisao
       # explicita no .env, antes de cada deploy (auditoria 06, C9).
       REMANAGEMENT_BY_ROWS_ENABLED: ${REMANAGEMENT_BY_ROWS_ENABLED:-false}

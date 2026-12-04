@@ -111,3 +111,44 @@ ALMOX_WEBHOOK_URL=https://almox.ykora.com.br/api/v1/integracoes/producao/webhook
 ```
 
 Reiniciar a API (a imagem Docker precisa conter este código). Testes: `api/tests/test_almox_integration.py`.
+
+## Login central (rotas de serviço)
+
+O Almox+ manda nos usuários e senhas. A produção continua com o próprio `/login` e as próprias sessões; só a
+conferência da senha vai para o Almox+. Desligado por padrão (`ALMOX_LOGIN_ENABLED=false`); sem queda para a
+senha local com a flag ligada, e a volta atrás é desligar a flag. Fechamento: `FASE_LOGIN_CENTRAL.md`.
+
+| Rota | Quem chama | Para quê |
+|---|---|---|
+| `POST /api/v1/integracoes/producao/credenciais` (no Almox+) | produção | a senha confere? `{producao_user_id, password}`; resposta `{resultado, bloqueado_ate}` com `OK`, `INVALIDA`, `BLOQUEADA`, `INATIVO` ou `SEM_VINCULO` |
+| `POST /api/v1/integrations/almox/token` | Almox+ | token curto (300 s) para agir como um usuário da produção |
+| `POST /api/v1/integrations/almox/users/{id}/revoke-sessions` | Almox+ | encerra as sessões; `motivo`: `usuario_desativado`, `senha_alterada` ou `vinculo_removido` |
+
+Assinatura das três: `X-Timestamp` e `X-Signature = "sha256=" + HMAC_SHA256(segredo, X-Timestamp + "." +
+"POST " + caminho + "\n" + corpo)`, com a janela de ±300 s. Pedido com cabeçalho de proxy (`X-Forwarded-*`,
+`CF-*`) responde 404 antes de conferir a assinatura: as rotas só valem na rede interna
+(`industel_integracao`, `docker-compose.integracao.yml` nos dois repositórios; aliases `almox-backend` e
+`producao-api`).
+
+Revogação: o Almox+ grava o pedido na mesma transação da mudança e repete até confirmar (espera crescente, no
+máximo 5 minutos).
+
+### Variáveis
+
+| Produção | Almox+ |
+|---|---|
+| `ALMOX_INTERNAL_BASE_URL=http://almox-backend:8000` | `PRODUCAO_INTERNAL_BASE_URL=http://producao-api:8000` |
+| `ALMOX_SERVICE_SECRET` | `PRODUCAO_SERVICE_SECRET` (mesmo valor) |
+| `ALMOX_SERVICE_SECRET_PREVIOUS` | `PRODUCAO_SERVICE_SECRET_PREVIOUS` |
+| `ALMOX_LOGIN_ENABLED` | — |
+
+Segredo com 32 caracteres ou mais e diferente de `ALMOX_INTEGRATION_SECRET`:
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`. Só em arquivo de ambiente fora do Git.
+
+### Rotação do segredo
+
+1. Gerar o novo. Nos dois sistemas, pôr o novo na variável atual e o velho na `_PREVIOUS`.
+2. Recriar os dois contêineres (um de cada vez). Quem ainda assina com o velho continua aceito pelo lado já
+   atualizado, mas o lado ainda não atualizado recusa o novo: nesse intervalo login e revogação falham (o login
+   responde 503 e a revogação é repetida sozinha).
+3. Depois de conferir um login e uma revogação, esvaziar `_PREVIOUS` e recriar de novo.

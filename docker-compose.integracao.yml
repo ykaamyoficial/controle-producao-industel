@@ -1,0 +1,12 @@
+# Rede entre as APIs da producao e do Almox+ (login central). So a api entra; o banco fica fora.
+# Criar a rede antes: docker network create industel_integracao
+# Uso: acrescentar -f docker-compose.integracao.yml ao comando do compose.
+services:
+  api:
+    networks:
+      default: {}
+      industel_integracao:
+        aliases: [producao-api]
+networks:
+  industel_integracao:
+    external: true
