@@ -26,7 +26,7 @@ MINIMUM_DATABASE_REVISION = EXPECTED_DATABASE_REVISION
 MINIMUM_DESKTOP_VERSION = "2.10.0"
 RECOMMENDED_DESKTOP_VERSION = "2.10.0"
 MAXIMUM_DESKTOP_VERSION: str | None = None
-SUPPORTED_FEATURES = ["auth", "auth_me", "permissions_read", "refresh", "logout", "proposals_read", "proposal_items_read", "proposals_write", "proposal_items_write", "production_official", "galvanization_official", "expedition_official", "compensated_remanagement", "fiscal_official", "notifications_multichannel", "inspection", "logistics", "warehouse_entry", "warehouse_stock_deduction", "proposal_undo", "fiscal_cancel", "almox_login"]
+SUPPORTED_FEATURES = ["auth", "auth_me", "permissions_read", "refresh", "logout", "proposals_read", "proposal_items_read", "proposals_write", "proposal_items_write", "production_official", "galvanization_official", "expedition_official", "compensated_remanagement", "fiscal_official", "notifications_multichannel", "inspection", "logistics", "warehouse_entry", "warehouse_stock_deduction", "proposal_undo", "fiscal_cancel", "almox_login", "almox_gateway"]
 
 
 class Settings(BaseSettings):

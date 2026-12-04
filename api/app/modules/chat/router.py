@@ -261,6 +261,8 @@ async def chat_websocket(websocket: WebSocket, session: AsyncSession = Depends(g
         await websocket.close(code=4401)
         return
     user, expires_at = auth
+    # A conexao dura muito mais que uma requisicao: nao segurar conexao do pool.
+    await session.close()
     await websocket.accept()
     ws_manager.register(user.id, websocket)
     try:
