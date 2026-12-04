@@ -26,7 +26,12 @@ PASSWORD_CHANGE_FREE_PATHS = frozenset({"/api/v1/users/me", "/api/v1/users/me/ch
 
 
 async def ensure_session_active(session: AsyncSession, user_id: int, payload: Mapping[str, Any]) -> None:
-    """Token com `sid` morre junto com a sessao. Sem `sid` nao ha o que conferir."""
+    """Token com `sid` morre junto com a sessao. Sem `sid` nao ha o que conferir.
+
+    Token de servico nunca passa aqui: quem o aceita (`get_current_user*`) confere o proxy e nem chama
+    esta funcao; os outros caminhos que decodificam o token por conta propria o recusam."""
+    if payload.get("act") == SERVICE_ACTOR:
+        raise AuthenticationError(error_codes.TOKEN_INVALID, "Token invalido.")
     sid = payload.get("sid")
     if sid is not None and not await repository.session_family_active(session, user_id, int(sid)):
         raise AuthenticationError(error_codes.TOKEN_REVOKED, "Sessao expirada ou revogada.")

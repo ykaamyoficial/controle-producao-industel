@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from api.app.channels.db_models import ClientInstallation
 from api.app.core.client_version_middleware import ClientVersionMiddleware
 from api.app.core.config import get_settings
 from api.app.core.exceptions import ApiError, install_exception_handlers
@@ -185,6 +186,30 @@ class ServiceRoutesIntegrationTests(_AuthHarness):
         self.assertEqual(self._rows(select(AuthSession.id)), [])
         self._set_admin(active=False)
         self.assertEqual(self._me(headers).status_code, 401)
+
+    def _proxied_service_headers(self):
+        token, _ = create_service_token(1)
+        return {"Authorization": f"Bearer {token}", "cf-ray": "abc"}
+
+    def test_token_de_servico_nao_registra_instalacao_na_politica_de_versao(self):
+        def check(headers, installation_id):
+            response = self.client.get(
+                "/api/v1/system/compatibility",
+                params={"desktop_version": "2.10.0", "installation_id": installation_id},
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return self._rows(select(ClientInstallation.installation_id).where(ClientInstallation.installation_id == installation_id))
+
+        suffix = str(time.time_ns())  # a tabela nao entra na limpeza entre testes
+        session_headers, _ = self._session()
+        # caso positivo: sem ele a lista vazia passaria com o registro quebrado
+        self.assertEqual(check(session_headers, f"sessao-{suffix}"), [f"sessao-{suffix}"])
+        self.assertEqual(check(self._proxied_service_headers(), f"servico-{suffix}"), [])
+
+    def test_token_de_servico_nao_baixa_atualizacao_do_desktop(self):
+        response = self.client.get("/api/v1/updates/desktop/2.10.2/manifest", headers=self._proxied_service_headers())
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (401, "TOKEN_INVALID"))
 
     def test_revogar_encerra_sessoes_agente_de_avisos_e_registra_evento(self):
         headers, body = self._session()
