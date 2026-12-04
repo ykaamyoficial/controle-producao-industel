@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import html
 import io
@@ -10,6 +11,8 @@ from collections.abc import Iterable, Mapping, Sequence
 
 import fitz
 from fastapi import Response
+
+from api.app.modules.reports.schemas import EXPORT_MEDIA_TYPES, ReportResponse
 
 
 _FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
@@ -56,6 +59,13 @@ def pdf_bytes(title: str, columns: Sequence[tuple[str, str]], rows: Iterable[Map
         writer.end_page()
     writer.close()
     return buffer.getvalue()
+
+
+async def report_csv_response(report: ReportResponse, filename: str) -> Response:
+    """CSV de um relatorio, gerado fora do loop de eventos; o aviso de corte vai tambem no arquivo."""
+    columns = [(column.key, column.label) for column in report.columns]
+    rows = report.rows + ([{columns[0][0]: report.warnings[-1]}] if report.truncated else [])
+    return attachment_response(await asyncio.to_thread(csv_bytes, columns, rows), filename, EXPORT_MEDIA_TYPES["csv"])
 
 
 def attachment_response(data: bytes, filename: str, media_type: str) -> Response:
