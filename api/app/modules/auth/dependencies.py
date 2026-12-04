@@ -115,6 +115,7 @@ def require_all_permissions(*required: str) -> Callable:
         return current_user
 
     dependency.__permissions__ = required
+    dependency.__require_all__ = True
     return dependency
 
 

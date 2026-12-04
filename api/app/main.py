@@ -34,6 +34,7 @@ from api.app.modules.proposal_attachments.router import router as proposal_attac
 from api.app.modules.proposal_import.router import router as proposal_import_router
 from api.app.modules.proposals.router import router as proposals_router
 from api.app.modules.provisioning.router import router as provisioning_router
+from api.app.modules.reports.router import router as reports_router
 from api.app.modules.security_events.router import router as security_events_router
 from api.app.modules.sync.router import router as sync_router
 from api.app.modules.system.router import router as system_router
@@ -217,6 +218,7 @@ def create_app() -> FastAPI:
     application.include_router(roles_router, prefix="/api/v1")
     application.include_router(security_events_router, prefix="/api/v1")
     application.include_router(proposals_router, prefix="/api/v1")
+    application.include_router(reports_router, prefix="/api/v1")
     application.include_router(proposal_attachments_router, prefix="/api/v1")
     application.include_router(chat_router, prefix="/api/v1")
     application.include_router(notifications_router, prefix="/api/v1")

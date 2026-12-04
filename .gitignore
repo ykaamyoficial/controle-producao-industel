@@ -67,6 +67,8 @@ release/
 exports/
 relatorios_gerados/
 reports/
+# o modulo da API tem o mesmo nome da pasta de relatorios gerados.
+!api/app/modules/reports/
 
 # Rascunhos/artefatos de sessao (screenshots, PDFs de referencia)
 /tmp/

@@ -32,6 +32,7 @@ MODULE_LABELS: dict[str, str] = {
     "fiscal": "Fiscal",
     "inspection": "Inspeção",
     "logistics": "Logística",
+    "reports": "Relatórios",
     "chat": "Chat",
     "notifications": "Avisos",
     "users": "Usuários",
@@ -84,6 +85,10 @@ ACTIONS: tuple[ActionDef, ...] = (
     ActionDef("system.administrar", "Administrar a API e o Nomus", "Libera administrar a API e a ligação com o Nomus.", "system", "area", None, (p.SYSTEM_ADMIN,)),
     ActionDef("system.manutencao", "Ligar o modo de manutenção", "Libera ligar e desligar o modo de manutenção.", "system", "action", None, (p.SYSTEM_MAINTENANCE_MANAGE,)),
     ActionDef("updates.administrar", "Publicar atualizações do desktop", "Libera publicar atualizações do programa de computador.", "updates", "area", None, (p.UPDATES_MANAGE,)),
+    ActionDef(
+        key="reports.exportar", label="Exportar listas e relatórios", description="Baixar CSV e PDF das listas e relatórios.",
+        area="reports", layer="action", tab=None, codes=(p.REPORTS_EXPORT,),
+    ),
 )
 
 ACTION_CODES: frozenset[str] = frozenset(code for action in ACTIONS for code in action.codes)

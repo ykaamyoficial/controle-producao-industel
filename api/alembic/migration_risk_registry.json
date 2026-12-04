@@ -243,5 +243,10 @@
     "classification": "DATA_MIGRATION",
     "summary": "Adiciona proposals.proposal_number_key (chave canonica do numero da proposta, ex.: CP 05252 e cp5252 viram CP5252), preenche as linhas existentes e cria o indice ix_proposals_proposal_number_key.",
     "justification": "ADD COLUMN NOT NULL com server_default '' (constante, sem reescrever a tabela; codigo antigo que insira sem a coluna continua valido) mais um UPDATE de backfill, so nessa coluna nova, calculado em Python por copia da regra dentro da propria migration (nao importa codigo da app). Nenhuma outra coluna, linha ou constraint e alterada; o indice e NAO unico porque existem duplicatas reais (CP 05530/CP05530) que ficam como estao. Tabela com milhares de linhas: backfill rapido na mesma transacao. O downgrade remove indice e coluna, perdendo so a chave derivada, recalculavel a partir de proposal_number. Marcada DATA_MIGRATION por conter UPDATE; exige ciencia humana, sem risco de perda de dados."
+  },
+  "20261204_0049": {
+    "classification": "DATA_MIGRATION",
+    "summary": "Cria reports.export e concede aos perfis que ja visualizam propostas, areas, fiscal ou logistica.",
+    "justification": "Hoje a exportacao e liberada so pela tela do desktop; a API passa a cobrar."
   }
 }

@@ -38,6 +38,7 @@ INSPECTION_VIEW = "inspection.view"
 INSPECTION_EDIT = "inspection.edit"
 LOGISTICS_VIEW = "logistics.view"
 LOGISTICS_EDIT = "logistics.edit"
+REPORTS_EXPORT = "reports.export"
 UPDATES_MANAGE = "updates.manage"
 SYSTEM_MAINTENANCE_MANAGE = "system.maintenance_manage"
 
@@ -83,6 +84,7 @@ OFFICIAL_PERMISSIONS = [
     (INSPECTION_EDIT, "Registrar andamento da Inspecao", "inspection"),
     (LOGISTICS_VIEW, "Visualizar Logistica", "logistics"),
     (LOGISTICS_EDIT, "Registrar LOGs e cargas de entrega", "logistics"),
+    (REPORTS_EXPORT, "Exportar listas e relatorios", "reports"),
     (UPDATES_MANAGE, "Administrar releases de atualizacao do Desktop", "updates"),
     (SYSTEM_MAINTENANCE_MANAGE, "Administrar o Maintenance Mode do servidor", "system"),
 ]

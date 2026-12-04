@@ -44,11 +44,19 @@ def _coletar():
 
 PARES = _coletar()
 COBRADOS = {code for _rota, dependencia in PARES for code in dependencia.__permissions__}
+
+
+def _cobra(dependencia, codes):
+    """A dependencia pertence a acao: so usa codigos dela, ou exige todos eles junto de outros."""
+    exigidos = set(dependencia.__permissions__)
+    return exigidos <= codes or (getattr(dependencia, "__require_all__", False) and codes <= exigidos)
+
+
 CASOS = [
-    pytest.param(dependencia, id=f"{acao.key} {rota}")
+    pytest.param(dependencia, set(acao.codes), id=f"{acao.key} {rota}")
     for acao in ACTIONS
     for rota, dependencia in PARES
-    if set(dependencia.__permissions__) <= set(acao.codes)
+    if _cobra(dependencia, set(acao.codes))
 ]
 
 
@@ -90,15 +98,15 @@ def test_toda_acao_tem_um_caso_de_negacao():
     assert {acao.key for acao in ACTIONS} - cobertos == {"chat.finalizadas", "chat.administrar"}
 
 
-@pytest.mark.parametrize("dependencia", CASOS)
-def test_negado_sem_a_acao(dependencia):
-    sem = _falso(ACTION_CODES - set(dependencia.__permissions__))
+@pytest.mark.parametrize(("dependencia", "codes"), CASOS)
+def test_negado_sem_a_acao(dependencia, codes):
+    sem = _falso(ACTION_CODES - (codes & set(dependencia.__permissions__)))
     with pytest.raises(PermissionDeniedError):
         asyncio.run(dependencia(current_user=sem))
 
 
-@pytest.mark.parametrize("dependencia", CASOS)
-def test_com_tudo_passa(dependencia):
+@pytest.mark.parametrize(("dependencia", "codes"), CASOS)
+def test_com_tudo_passa(dependencia, codes):
     usuario = _falso(ACTION_CODES)
     assert asyncio.run(dependencia(current_user=usuario)) is usuario
 
