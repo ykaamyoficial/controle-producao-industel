@@ -1056,6 +1056,9 @@ async def register_galvanization_return(session: AsyncSession, load_id: int, pay
     load = await _get_galvanization_load(session, load_id, for_update=True)
     if await _request_event_exists(session, request_id, event_type="GALVANIZATION_RETURN_REGISTERED", load_id=load.id):
         return await get_galvanization_load_detail(session, load_id)
+    # O retorno tambem faz a mae renascer: trava as maes e rele a carga antes de calcular qualquer coisa.
+    await _lock_family_roots(session, [int(item.proposal_id) for item in load.items], key_share=True)
+    load = await _get_galvanization_load(session, load_id, for_update=True)
     _ensure_load_version(load, payload.version)
     if load.status not in GALVANIZATION_LOAD_RETURNABLE_STATUSES:
         raise ApiError(error_codes.GALVANIZATION_LOAD_INVALID_STATE, "Somente cargas enviadas ou com retorno parcial podem receber retorno.", status_code=409)
@@ -1637,6 +1640,7 @@ async def _item_allocation_balance(session: AsyncSession, item: ProposalItem):
 async def _locked_remanagement_proposals(session: AsyncSession, source_id: int, destination_id: int) -> tuple[Proposal, Proposal]:
     if source_id == destination_id:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "Origem e destino precisam ser propostas diferentes.", status_code=409)
+    await _lock_family_roots(session, [source_id, destination_id])
     rows = (
         (await session.execute(
             select(Proposal)
@@ -1661,6 +1665,7 @@ async def _locked_remanagement_participants(session: AsyncSession, proposal_ids:
     ordenado por id para evitar deadlock entre confirmacoes concorrentes que
     compartilhem alguma proposta)."""
     unique_ids = sorted(set(proposal_ids))
+    await _lock_family_roots(session, unique_ids)
     rows = (
         (await session.execute(
             select(Proposal)
@@ -4593,8 +4598,22 @@ def _filtered_select(stmt: Select, **filters) -> Select:
     return stmt
 
 
+async def _lock_parent_row(session: AsyncSession, proposal_id: int) -> None:
+    """Escrita numa filha trava a mae antes dela mesma: o renascimento grava a mae e as irmas."""
+    parent_id = select(Proposal.parent_proposal_id).where(Proposal.id == proposal_id).scalar_subquery()
+    await session.execute(select(Proposal.id).where(Proposal.id == parent_id).with_for_update(key_share=True))
+
+
+async def _lock_family_roots(session: AsyncSession, proposal_ids, *, key_share: bool = False) -> None:
+    """Varias propostas de uma vez: primeiro as raizes (a mae, ou a propria), por id; depois as filhas.
+    Mesma ordem de `_lock_parent_row`, para nao haver deadlock entre familias."""
+    roots = select(func.coalesce(Proposal.parent_proposal_id, Proposal.id)).where(Proposal.id.in_(list(proposal_ids)))
+    await session.execute(select(Proposal.id).where(Proposal.id.in_(roots)).order_by(Proposal.id).with_for_update(key_share=key_share))
+
+
 async def _lock_proposal_row(session: AsyncSession, proposal_id: int) -> None:
     """Serializa as escritas concorrentes na proposta: chamar antes de carregar e conferir a versao."""
+    await _lock_parent_row(session, proposal_id)
     # FOR NO KEY UPDATE: nao trava os inserts de evento com FK que a Logistica faz (evita deadlock no cancelamento).
     await session.execute(select(Proposal.id).where(Proposal.id == proposal_id).with_for_update(key_share=True))
 
@@ -4657,6 +4676,7 @@ async def _get_administrative_proposal(
 async def _get_production_proposal_for_update(session: AsyncSession, proposal_id: int) -> Proposal:
     """Carrega e bloqueia a proposta para uma transicao produtiva atomica."""
 
+    await _lock_parent_row(session, proposal_id)
     proposal = (
         await session.execute(
             select(Proposal)

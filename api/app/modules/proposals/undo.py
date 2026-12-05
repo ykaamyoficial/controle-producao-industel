@@ -696,6 +696,7 @@ async def undo_action(
     from api.app.modules.proposals import service
 
     try:
+        await service._lock_parent_row(session, proposal_id)
         proposal = await _load_proposal(session, proposal_id, for_update=True)
         events = await load_events(session, proposal_id)
 
