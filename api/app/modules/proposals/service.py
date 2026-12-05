@@ -803,6 +803,8 @@ async def set_warehouse_stock_deduction(session: AsyncSession, proposal_id: int,
     proposta ja esta devolve o resumo sem evento e sem mexer na versao (nem confere `version`)."""
     proposal = await _get_production_proposal_for_update(session, proposal_id)
     _ensure_proposal_not_cancelled(proposal)
+    if proposal.parent_proposal_id is not None:
+        raise ApiError(error_codes.PROPOSAL_INVALID_STATE, "A baixa no estoque e feita na proposta principal.", status_code=409)
     already = proposal.warehouse_stock_deducted_at is not None
     if already == payload.deducted:
         return _warehouse_proposal_summary(proposal)
@@ -5087,6 +5089,7 @@ def proposal_detail(row: Proposal) -> ProposalDetail:
         galvanization_status=row.galvanization_status,
         shipping_status=row.shipping_status,
         warehouse_status=row.warehouse_status,
+        stock_deducted=row.warehouse_stock_deducted_at is not None,
         flow_situation=row.flow_situation,
         has_production_pending=row.has_production_pending,
         process_type=row.process_type,

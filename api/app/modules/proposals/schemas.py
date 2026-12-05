@@ -87,6 +87,7 @@ class ProposalDetail(ProposalListItem):
     galvanization_status: str | None = None
     shipping_status: str | None = None
     warehouse_status: str | None = None
+    stock_deducted: bool = False
     flow_situation: str | None = None
     has_production_pending: bool
     process_type: str | None = None

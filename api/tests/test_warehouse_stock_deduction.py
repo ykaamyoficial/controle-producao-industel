@@ -155,6 +155,24 @@ class WarehouseStockDeductionTests(WarehouseApiTestCase):
         self.assertEqual(self.client.post(url, json={"version": 1}, headers=self.headers).status_code, 422)
         self.assertEqual(self.client.post(url, json={"version": 1, "deducted": True, "x": 1}, headers=self.headers).status_code, 422)
 
+    def test_baixa_recusada_em_proposta_filha(self):
+        parent_id = self._make("B-MAE", warehouse_status="SEPARADO")
+        child_id = self._make("B-FILHA", warehouse_status="SEPARADO", parent_proposal_id=parent_id)
+        response = self._deduct(child_id)
+        self.assertEqual((response.status_code, response.json().get("error", {}).get("code")), (409, "PROPOSAL_INVALID_STATE"), response.text)
+        self.assertEqual(response.json()["error"]["message"], "A baixa no estoque e feita na proposta principal.")
+        self.assertIsNone(self._row(child_id).warehouse_stock_deducted_at)
+
+    def test_detalhe_informa_baixa_no_estoque(self):
+        proposal_id = self._make("B-DET", warehouse_status="SEPARADO")
+
+        def detail():
+            return self.client.get(f"{API}/proposals/{proposal_id}", headers=self.headers).json()
+
+        self.assertIs(detail().get("stock_deducted"), False)
+        self.assertEqual(self._deduct(proposal_id).status_code, 200)
+        self.assertIs(detail().get("stock_deducted"), True)
+
     # ---- transicoes (D11) ---------------------------------------------------
     def test_em_separacao_pode_ir_para_sem_parafusos_mas_separado_nao(self):
         a = self._make("T-A", warehouse_status="EM_SEPARACAO")
