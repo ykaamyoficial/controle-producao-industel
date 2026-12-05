@@ -694,7 +694,7 @@ class ProductionCompleteItemsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int = Field(ge=1)
-    item_ids: list[int] | None = None
+    item_ids: list[int] | None = Field(default=None, min_length=1)  # null = todos; [] e recusado
     observation: str | None = Field(default=None, max_length=500)
 
 
@@ -1114,7 +1114,7 @@ class ExpeditionItemsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int = Field(ge=1)
-    items: list[ExpeditionItemQuantityInput] | None = None
+    items: list[ExpeditionItemQuantityInput] | None = Field(default=None, min_length=1)  # null = todos; [] e recusado
     observation: str | None = Field(default=None, max_length=1000)
 
 

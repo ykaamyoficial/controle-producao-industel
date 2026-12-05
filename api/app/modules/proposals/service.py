@@ -768,6 +768,7 @@ async def enter_warehouse_by_numbers(session: AsyncSession, payload: WarehouseEn
 
 
 async def update_warehouse_status(session: AsyncSession, proposal_id: int, payload: WarehouseStatusRequest, actor: User, *, request_id: str | None) -> WarehouseProposalSummary:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await get_proposal(session, proposal_id)
     _ensure_proposal_not_cancelled(proposal)
     _ensure_version(proposal.version, payload.version)
@@ -1497,6 +1498,7 @@ async def get_expedition_detail(session: AsyncSession, proposal_id: int) -> Expe
 
 
 async def start_expedition_separation(session: AsyncSession, proposal_id: int, payload: ExpeditionVersionRequest, actor: User, *, request_id: str | None) -> ExpeditionProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await _get_expedition_proposal(session, proposal_id)
     _ensure_version(proposal.version, payload.version)
     await _ensure_expedition_items_for_proposal(session, proposal)
@@ -1524,6 +1526,7 @@ async def start_expedition_separation(session: AsyncSession, proposal_id: int, p
 
 
 async def separate_expedition_items(session: AsyncSession, proposal_id: int, payload: ExpeditionItemsRequest, actor: User, *, request_id: str | None) -> ExpeditionProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await _get_expedition_proposal(session, proposal_id)
     _ensure_version(proposal.version, payload.version)
     await _ensure_expedition_items_for_proposal(session, proposal)
@@ -1548,6 +1551,7 @@ async def separate_expedition_items(session: AsyncSession, proposal_id: int, pay
 
 
 async def deliver_expedition_items(session: AsyncSession, proposal_id: int, payload: ExpeditionItemsRequest, actor: User, *, request_id: str | None) -> ExpeditionProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await _get_expedition_proposal(session, proposal_id)
     _ensure_version(proposal.version, payload.version)
     await _ensure_expedition_items_for_proposal(session, proposal)
@@ -4587,6 +4591,12 @@ def _filtered_select(stmt: Select, **filters) -> Select:
     return stmt
 
 
+async def _lock_proposal_row(session: AsyncSession, proposal_id: int) -> None:
+    """Serializa as escritas concorrentes na proposta: chamar antes de carregar e conferir a versao."""
+    # FOR NO KEY UPDATE: nao trava os inserts de evento com FK que a Logistica faz (evita deadlock no cancelamento).
+    await session.execute(select(Proposal.id).where(Proposal.id == proposal_id).with_for_update(key_share=True))
+
+
 async def get_proposal(session: AsyncSession, proposal_id: int) -> Proposal:
     proposal = (
         await session.execute(
@@ -5189,6 +5199,7 @@ async def update_proposal(session: AsyncSession, proposal_id: int, payload: Prop
 
 async def cancel_proposal(session: AsyncSession, proposal_id: int, payload: ProposalCancelRequest, actor: User, *, request_id: str | None) -> ProposalDetail:
     try:
+        await _lock_proposal_row(session, proposal_id)
         proposal = await get_proposal(session, proposal_id)
         _ensure_version(proposal.version, payload.version)
         if _proposal_is_cancelled(proposal):
@@ -5229,6 +5240,7 @@ async def cancel_proposal(session: AsyncSession, proposal_id: int, payload: Prop
 
 
 async def change_proposal_status(session: AsyncSession, proposal_id: int, payload: ProposalStatusChangeRequest, actor: User, *, request_id: str | None) -> ProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await get_proposal(session, proposal_id)
     _ensure_proposal_not_cancelled(proposal)
     _ensure_version(proposal.version, payload.version)
@@ -5528,6 +5540,7 @@ async def resume_production(session: AsyncSession, proposal_id: int, payload: Pr
 
 
 async def update_production_item_flow(session: AsyncSession, proposal_id: int, payload: ProductionItemFlowRequest, actor: User, *, request_id: str | None) -> ProductionProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await get_proposal(session, proposal_id)
     _ensure_version(proposal.version, payload.version)
     _ensure_production_area(proposal)
@@ -5614,6 +5627,7 @@ async def update_production_item_flow(session: AsyncSession, proposal_id: int, p
 
 
 async def update_production_item_weights(session: AsyncSession, proposal_id: int, payload: ProductionItemWeightsRequest, actor: User, *, request_id: str | None) -> ProductionProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await get_proposal(session, proposal_id)
     _ensure_version(proposal.version, payload.version)
     _ensure_production_area(proposal)

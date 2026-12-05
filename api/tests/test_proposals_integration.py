@@ -229,8 +229,8 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
         delivered = self._proposal_ready_for_expedition("CP-CANCEL-003", headers, [_item_payload("1", requires_galvanization=False)])
         started = self.client.post(f"/api/v1/shipping/proposals/{delivered['id']}/start-separation", json={"version": delivered["version"]}, headers=headers).json()
-        separated = self.client.post(f"/api/v1/shipping/proposals/{delivered['id']}/separate-items", json={"version": started["version"], "items": []}, headers=headers).json()
-        completed = self.client.post(f"/api/v1/shipping/proposals/{delivered['id']}/deliver-items", json={"version": separated["version"], "items": []}, headers=headers).json()
+        separated = self.client.post(f"/api/v1/shipping/proposals/{delivered['id']}/separate-items", json={"version": started["version"]}, headers=headers).json()
+        completed = self.client.post(f"/api/v1/shipping/proposals/{delivered['id']}/deliver-items", json={"version": separated["version"]}, headers=headers).json()
         rejected = self.client.post(f"/api/v1/proposals/{delivered['id']}/cancel", json={"version": completed["version"], "reason": "Sem estorno"}, headers=headers)
         self.assertEqual(rejected.status_code, 409)
         self.assertEqual(rejected.json()["error"]["code"], "PROPOSAL_CANNOT_BE_CANCELLED")
