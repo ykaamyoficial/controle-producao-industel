@@ -2204,6 +2204,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
     def test_compensated_remanagement_moves_ready_and_productive_allocation_without_delivery(self):
         headers = self._headers()
         destination = self.client.post("/api/v1/proposals", json=_proposal_payload("CP03003", [_item_payload("1", requires_galvanization=False)]), headers=headers).json()
+        destination = self._release_to_production(destination, headers)
         source = self._proposal_ready_for_expedition("CP03004", headers, [_item_payload("1", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
         source_item = source_detail["items"][0]
@@ -2807,6 +2808,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
     def test_compensated_remanagement_concurrency_never_overspends_source_ready_balance(self):
         headers = self._headers()
         destination = self.client.post("/api/v1/proposals", json=_proposal_payload("CP03005", [_item_payload("1", requires_galvanization=False)]), headers=headers).json()
+        destination = self._release_to_production(destination, headers)
         source = self._proposal_ready_for_expedition("CP03006", headers, [_item_payload("1", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
         destination = self.client.get(f"/api/v1/proposals/{destination['id']}", headers=headers).json()

@@ -23,10 +23,12 @@ class F4cRemanagementTests(WarehouseApiTestCase):
         self.assertLess(response.status_code, 300, response.text)
         return response.json()
 
-    def _proposal(self, number, *, produce=False) -> dict:
+    def _proposal(self, number, *, produce=False, release=True) -> dict:
         """Proposta liberada (10 un, sem galvanizacao); com `produce`, tudo pronto na Expedicao."""
         item = _item_payload("1", product_code="450.400", quantity="10.0000", requires_galvanization=False)
         proposal = self._send("/proposals", _proposal_payload(number, [item]))
+        if not release:
+            return proposal
         released = self._send(f"/proposals/{proposal['id']}/status", {"version": proposal["version"], "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"})
         if not produce:
             return released
@@ -96,4 +98,35 @@ class F4cRemanagementTests(WarehouseApiTestCase):
         first, again = self._call("confirm", plan), self._call("confirm", plan)
         self.assertEqual((first.status_code, again.status_code), (201, 201), again.text)
         self.assertEqual(first.json()["remanagements"], again.json()["remanagements"])
+        self.assertEqual(self._rows(), 1)
+
+    def _old_engine(self, destination, source) -> dict:
+        return {
+            "source_proposal_id": source["id"],
+            "destination_proposal_id": destination["id"],
+            "source_version": self._row(source["id"]).version,
+            "destination_version": self._row(destination["id"]).version,
+            "idempotency_key": "f4c-motor-antigo-0001",
+            "reason": "Entrega antecipada",
+            "items": [{"source_item_id": source["items"][0]["id"], "destination_item_id": destination["items"][0]["id"], "quantity": "4"}],
+        }
+
+    def test_motor_antigo_recusa_destino_nao_liberado(self):
+        source = self._proposal("R-ORI", produce=True)
+        destination = self._proposal("R-SEM", release=False)
+        body = self._old_engine(destination, source)
+        for url in ("/shipping/remanagements/preview", "/shipping/remanagements", f"/shipping/proposals/{destination['id']}/deliver-by-remanagement"):
+            with self.subTest(url=url):
+                response = self.client.post(f"{API}{url}", json=body, headers=self.headers)
+                error = response.json().get("error", {})
+                self.assertEqual((response.status_code, error.get("code"), error.get("message")), (409, "EXPEDITION_REMANAGEMENT_INVALID", MESSAGE), response.text)
+        self.assertEqual(self._rows(), 0)
+
+    def test_motor_antigo_repete_o_que_ja_gravou_mesmo_com_o_destino_fora(self):
+        source = self._proposal("R-ORI", produce=True)
+        destination = self._proposal("R-DES")
+        body = self._old_engine(destination, source)
+        first = self._send("/shipping/remanagements", body)
+        self._set(destination["id"], current_area="EXPEDICAO")
+        self.assertEqual(self._send("/shipping/remanagements", body)["id"], first["id"])
         self.assertEqual(self._rows(), 1)

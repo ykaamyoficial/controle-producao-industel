@@ -1684,10 +1684,17 @@ async def _locked_remanagement_participants(session: AsyncSession, proposal_ids:
     return by_id
 
 
+def _ensure_remanagement_destination(destination: Proposal) -> None:
+    """Mesma regra da tela, para os dois motores. Chamar depois da repeticao por operation_id/idempotency_key."""
+    if _proposal_is_completed(destination) or _status_value(destination.current_area) not in {"PRODUCAO", "GALVANIZACAO"}:
+        raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "O destino precisa estar em Producao ou Galvanizacao e nao pode estar concluido.", status_code=409)
+
+
 async def _evaluate_remanagement(session: AsyncSession, payload: ExpeditionRemanagementDeliveryRequest, source: Proposal, destination: Proposal):
     _ensure_proposal_not_cancelled(source)
     _ensure_proposal_not_cancelled(destination)
-    if not source.active or not destination.active or _proposal_is_completed(destination):
+    _ensure_remanagement_destination(destination)
+    if not source.active or not destination.active:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "Origem e destino precisam estar ativos e o destino ainda deve possuir necessidade.", status_code=409)
     _ensure_version(source.version, payload.source_version)
     _ensure_version(destination.version, payload.destination_version)
@@ -2579,8 +2586,7 @@ async def _load_compensation_snapshots(
     else:
         destination = await get_proposal(session, payload.destination_proposal_id)
     _ensure_proposal_not_cancelled(destination)
-    if _proposal_is_completed(destination) or _status_value(destination.current_area) not in {"PRODUCAO", "GALVANIZACAO"}:
-        raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "O destino precisa estar em Producao ou Galvanizacao e nao pode estar concluido.", status_code=409)
+    _ensure_remanagement_destination(destination)
     if not destination.active:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "A proposta destino nao esta mais ativa para remanejamento.", status_code=409)
     destination_items = {int(item.id): item for item in _active_items(destination)}
