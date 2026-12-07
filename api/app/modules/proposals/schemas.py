@@ -36,6 +36,7 @@ class ProposalItemSummary(BaseModel):
     notes: str | None = None
     flow_editable: bool = True
     flow_lock_reason: str | None = None
+    non_production_reason: str | None = None
 
 
 class ProposalItemDetail(ProposalItemSummary):

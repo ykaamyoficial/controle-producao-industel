@@ -1251,6 +1251,9 @@ class ProposalsIntegrationTests(unittest.TestCase):
         self.assertEqual(flow.status_code, 200)
         self.assertEqual(flow.json()["items"][0]["produce_internally"], "NAO")
         self.assertTrue(flow.json()["items"][0]["produced"])
+        # A web recarrega o item salvo como "nao produzir" pelo motivo gravado.
+        reread = self.client.get(f"/api/v1/production/proposals/{proposal['id']}", headers=headers).json()
+        self.assertEqual(reread["items"][0].get("non_production_reason"), "pronta_entrega")
 
         item = flow.json()["items"][1]
         weights = self.client.patch(

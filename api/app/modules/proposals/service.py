@@ -316,6 +316,7 @@ def item_summary(row: ProposalItem) -> ProposalItemSummary:
         version=row.version,
         active=row.active,
         notes=row.notes,
+        non_production_reason=row.non_production_reason,
         flow_editable=lock_reason is None,
         flow_lock_reason=lock_reason,
     )
