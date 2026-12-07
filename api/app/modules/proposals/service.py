@@ -2579,6 +2579,8 @@ async def _load_compensation_snapshots(
     else:
         destination = await get_proposal(session, payload.destination_proposal_id)
     _ensure_proposal_not_cancelled(destination)
+    if _proposal_is_completed(destination) or _status_value(destination.current_area) not in {"PRODUCAO", "GALVANIZACAO"}:
+        raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "O destino precisa estar em Producao ou Galvanizacao e nao pode estar concluido.", status_code=409)
     if not destination.active:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "A proposta destino nao esta mais ativa para remanejamento.", status_code=409)
     destination_items = {int(item.id): item for item in _active_items(destination)}

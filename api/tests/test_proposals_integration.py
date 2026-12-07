@@ -2494,6 +2494,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03140", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03141", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2532,6 +2533,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03150", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source_a = self._proposal_ready_for_expedition("CP03151", headers, [_item_payload("1", product_code="300.23", quantity="12.0000", requires_galvanization=False)])
         source_b = self._proposal_ready_for_expedition("CP03152", headers, [_item_payload("1", product_code="300.23", quantity="5.0000", requires_galvanization=False)])
@@ -2567,6 +2569,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03160", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         wrong_code_source = self._proposal_ready_for_expedition("CP03161", headers, [_item_payload("1", product_code="999.99", quantity="10.0000", requires_galvanization=False)])
         wrong_code_item_id = self.client.get(f"/api/v1/shipping/proposals/{wrong_code_source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2607,6 +2610,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03170", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03171", headers, [_item_payload("1", product_code="300.23", quantity="4.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2632,6 +2636,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03180", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03181", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2669,6 +2674,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03190", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03191", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2696,6 +2702,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03200", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03201", headers, [_item_payload("1", product_code="300.23", quantity="14.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2727,6 +2734,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03210", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03211", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
@@ -2765,6 +2773,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             ]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         item1_id = destination["items"][0]["id"]
         item2_id = destination["items"][1]["id"]
         source_a = self._proposal_ready_for_expedition("CP03221", headers, [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)])
@@ -2837,6 +2846,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03230", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03231", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2880,6 +2890,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03240", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source_a = self._proposal_ready_for_expedition("CP03241", headers, [_item_payload("1", product_code="300.23", quantity="12.0000", requires_galvanization=False)])
         source_b = self._proposal_ready_for_expedition("CP03242", headers, [_item_payload("1", product_code="300.23", quantity="8.0000", requires_galvanization=False)])
@@ -2934,6 +2945,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03250", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03251", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2969,6 +2981,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload(destination_number, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition(source_number, headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -3058,6 +3071,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03260", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         wrong_code_source = self._proposal_ready_for_expedition("CP03261", headers, [_item_payload("1", product_code="999.99", quantity="10.0000", requires_galvanization=False)])
         wrong_code_item_id = self.client.get(f"/api/v1/shipping/proposals/{wrong_code_source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -3085,6 +3099,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03270", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
 
         self_reference = self.client.post(
@@ -3123,6 +3138,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03280", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03281", headers, [_item_payload("1", product_code="300.23", quantity="3.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]

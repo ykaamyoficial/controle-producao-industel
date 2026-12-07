@@ -49,8 +49,11 @@ class GalvanizedRemanagementTests(unittest.TestCase):
         payload = _proposal_payload(number, [_item_payload("1", product_code=CODE, quantity=quantity, requires_galvanization=True)])
         return self._post("/api/v1/proposals", payload)
 
+    def _release(self, proposal):
+        return self._post(f"/api/v1/proposals/{proposal['id']}/status", {"version": proposal["version"], "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"})
+
     def _produce(self, proposal):
-        released = self._post(f"/api/v1/proposals/{proposal['id']}/status", {"version": proposal["version"], "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"})
+        released = self._release(proposal) if proposal["current_area"] == "CONTROLE_GERAL" else proposal
         started = self._post(f"/api/v1/production/proposals/{proposal['id']}/start", {"version": released["version"]})
         return self._post(f"/api/v1/production/proposals/{proposal['id']}/complete-items", {"version": started["version"]})
 
@@ -111,7 +114,7 @@ class GalvanizedRemanagementTests(unittest.TestCase):
     # ---- a chave desligada ------------------------------------------------------------------------------
     def test_galvanized_items_stay_blocked_while_the_switch_is_off(self):
         source, source_item_id = self._ready_source("GALV-OFF-A")
-        destination = self._proposal("GALV-OFF-B")
+        destination = self._release(self._proposal("GALV-OFF-B"))
         destination_item_id = destination["items"][0]["id"]
         with self.switch_off():
             review = self._post("/api/v1/shipping/remanagements/review", self._payload(destination, destination_item_id, source, source_item_id, "4.0000"))
@@ -123,7 +126,7 @@ class GalvanizedRemanagementTests(unittest.TestCase):
     def test_galvanized_items_are_found_as_sources_by_default(self):
         """O que fazia o remanejamento nao achar nada: sem nenhuma chave, o galvanizado pronto na Expedicao e candidato."""
         source, source_item_id = self._ready_source("GALV-ON-A")
-        destination = self._proposal("GALV-ON-B")
+        destination = self._release(self._proposal("GALV-ON-B"))
         destination_item_id = destination["items"][0]["id"]
         availability = self._post("/api/v1/shipping/remanagements/availability", {"destination_proposal_id": destination["id"], "items": [{"destination_item_id": destination_item_id, "requested_quantity": "4.0000"}]})
         candidates = availability["items"][0]["candidates"]
@@ -133,7 +136,7 @@ class GalvanizedRemanagementTests(unittest.TestCase):
     # ---- destino ainda nao fabricado: a obrigacao de fabricar muda de mao --------------------------------------
     def test_destination_not_produced_the_replacement_goes_through_galvanization_and_joins_the_ready_pieces(self):
         source, source_item_id = self._ready_source("GALV-A1")
-        destination = self._proposal("GALV-B1")
+        destination = self._release(self._proposal("GALV-B1"))
         destination_item_id = destination["items"][0]["id"]
         before = self._total(source["id"], destination["id"])
 
@@ -302,7 +305,7 @@ class GalvanizedRemanagementTests(unittest.TestCase):
     def test_two_sources_into_one_destination(self):
         first, first_item_id = self._ready_source("GALV-A6", "6.0000")
         second, second_item_id = self._ready_source("GALV-A7", "6.0000")
-        destination = self._proposal("GALV-B6")
+        destination = self._release(self._proposal("GALV-B6"))
         destination_item_id = destination["items"][0]["id"]
         before = self._total(first["id"], second["id"], destination["id"])
         payload = {
@@ -324,8 +327,8 @@ class GalvanizedRemanagementTests(unittest.TestCase):
 
     def test_one_source_serves_two_destinations_in_sequence_and_replaces_everything_through_galvanization(self):
         source, source_item_id = self._ready_source("GALV-A8")
-        first = self._proposal("GALV-B7", "6.0000")
-        second = self._proposal("GALV-B8", "4.0000")
+        first = self._release(self._proposal("GALV-B7", "6.0000"))
+        second = self._release(self._proposal("GALV-B8", "4.0000"))
         first_item_id, second_item_id = first["items"][0]["id"], second["items"][0]["id"]
         before = self._total(source["id"], first["id"], second["id"])
         with self.switch_on():
