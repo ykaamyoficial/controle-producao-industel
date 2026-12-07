@@ -4,15 +4,17 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.database.session import get_db_session
-from api.app.modules.auth.dependencies import require_permission
+from api.app.modules.auth.dependencies import require_all_permissions, require_permission
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import LOGISTICS_EDIT, LOGISTICS_VIEW
-from api.app.modules.logistics import schemas, service
+from api.app.modules.auth.permissions import LOGISTICS_EDIT, LOGISTICS_VIEW, REPORTS_EXPORT
+from api.app.modules.logistics import reports, schemas, service
+from api.app.modules.reports.export import attachment_response
 
 router = APIRouter(prefix="/logistics", tags=["logistics"])
 
 _view = require_permission(LOGISTICS_VIEW)
 _edit = require_permission(LOGISTICS_EDIT)
+_export = require_all_permissions(LOGISTICS_VIEW, REPORTS_EXPORT)
 
 
 def _rid(request: Request) -> str | None:
@@ -35,6 +37,18 @@ async def list_logs(
     return await service.list_logs(
         session, stage=stage, search=search, in_load=in_load, state=state, load_id=load_id, limit=limit, offset=offset,
     )
+
+
+@router.get("/reports/logs.xlsx")
+async def export_logs_xlsx(
+    stage: str | None = Query(None, pattern="^(reservada|docs|aprovada|entregue)$"),
+    search: str | None = Query(None, max_length=120),
+    in_load: bool | None = Query(None),
+    state: str | None = Query(None, max_length=40),
+    session: AsyncSession = Depends(get_db_session), _actor: User = Depends(_export),
+):
+    data = await reports.build_logs_xlsx(session, stage=stage, search=search, in_load=in_load, state=state)
+    return attachment_response(data, "LOGs.xlsx", reports.XLSX_MEDIA_TYPE)
 
 
 @router.get("/log-states", response_model=list[str])  # antes de /logs/{log_id}
