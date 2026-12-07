@@ -3255,6 +3255,12 @@ async def register_fiscal_batch(session: AsyncSession, payload: FiscalBatchReque
             )
         await session.commit()
         return FiscalBatchResponse(operation_id=operation_id, status="confirmed", proposals=results)
+    except IntegrityError as exc:
+        await session.rollback()
+        if "uq_fiscal_invoices_number_series" not in str(exc):
+            raise
+        numbers = ", ".join(str(row.invoice_number) for row in payload.proposals)
+        raise ApiError(error_codes.FISCAL_INVOICE_DUPLICATED, f"A NF {numbers} ja existe para esta serie.", status_code=409)
     except Exception:
         await session.rollback()
         raise
@@ -3700,7 +3706,11 @@ def _selected_fiscal_items(record: FiscalRecord, payload_items) -> list[tuple[Fi
         if row.quantity is not None and row.quantity <= Decimal("0"):
             raise ApiError(error_codes.FISCAL_ITEM_INVALID, "A quantidade fiscal deve ser maior que zero.", status_code=409)
         qty = (row.quantity or pending_qty).quantize(Decimal("0.0001"))
-        weight = normalize_known_weight(row.weight if row.weight is not None else pending_weight)
+        weight = row.weight
+        if weight is None and pending_weight is not None:
+            # Emissao parcial sem peso leva a mesma proporcao do saldo; o saldo inteiro zeraria o peso pendente.
+            weight = (pending_weight * qty / pending_qty).quantize(Decimal("0.0001"))
+        weight = normalize_known_weight(weight)
         if qty <= Decimal("0"):
             raise ApiError(error_codes.FISCAL_ITEM_INVALID, "A quantidade fiscal deve ser maior que zero.", status_code=409)
         if qty > pending_qty:

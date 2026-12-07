@@ -1598,7 +1598,7 @@ class FiscalRegisterInvoiceRequest(BaseModel):
     issued_at: datetime | None = None
     source: str = Field(default="MANUAL", max_length=40)
     observation: str | None = Field(default=None, max_length=1000)
-    items: list[FiscalEmissionItemInput] | None = None
+    items: list[FiscalEmissionItemInput] | None = Field(default=None, min_length=1)
 
     @field_validator("invoice_number", "series", "access_key", "source", mode="before")
     @classmethod
@@ -1625,7 +1625,7 @@ class FiscalBatchProposalInput(BaseModel):
     issued_at: datetime | None = None
     source: str = Field(default="MANUAL", max_length=40)
     observation: str | None = Field(default=None, max_length=1000)
-    items: list[FiscalEmissionItemInput] | None = None
+    items: list[FiscalEmissionItemInput] | None = Field(default=None, min_length=1)
 
     @field_validator("invoice_number", "series", "source", mode="before")
     @classmethod
