@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from unittest import mock
 
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from api.app.database.session import get_sessionmaker
+from api.app.main import create_app
 from api.app.modules.proposals import service
 from api.app.modules.proposals.models import FiscalInvoice, FiscalRecord
 from api.tests._warehouse_support import WarehouseApiTestCase, _integration_enabled, _item_payload
@@ -89,3 +92,44 @@ class F4cFiscalTests(WarehouseApiTestCase):
         again = self._send("/fiscal/emissions/batch", batch)
         self.assertEqual([row["emission_id"] for row in first["proposals"]], [row["emission_id"] for row in again["proposals"]])
         self.assertEqual(self._invoice_count(), 1)
+
+    def _simultaneous(self, url_bodies) -> list[int]:
+        """Dispara os pedidos juntos; a conferencia do numero demora, para os dois passarem por ela antes de gravar."""
+        original = service._ensure_invoice_number_free
+
+        async def slow(*args, **kwargs):
+            await original(*args, **kwargs)
+            await asyncio.sleep(1.5)
+
+        clients = [TestClient(create_app(), raise_server_exceptions=False) for _ in url_bodies]
+        for client in clients:
+            client.__enter__()
+        try:
+            with mock.patch.object(service, "_ensure_invoice_number_free", slow), ThreadPoolExecutor(max_workers=len(clients)) as executor:
+                responses = list(executor.map(lambda args: args[0].post(f"{API}{args[1][0]}", json=args[1][1], headers=self.headers), zip(clients, url_bodies)))
+        finally:
+            for client in clients:
+                client.__exit__(None, None, None)
+        return sorted(response.status_code for response in responses)
+
+    def test_nf_sem_serie_em_emissoes_simultaneas_so_grava_uma(self):
+        requests = [
+            (f"/fiscal/records/{record['id']}/invoices", {"version": record["version"], "invoice_number": "NF-RACE"})
+            for record in (self._record("F-SIM-1"), self._record("F-SIM-2"))
+        ]
+        self.assertEqual(self._simultaneous(requests), [201, 409])
+        self.assertEqual(self._invoice_count(), 1)
+
+    def test_lotes_simultaneos_com_numeros_em_ordem_inversa_nao_travam(self):
+        records = [self._record(f"F-INV-{i}") for i in range(4)]
+
+        def batch(operation_id, pairs):
+            return "/fiscal/emissions/batch", {"operation_id": operation_id, "proposals": [{"fiscal_record_id": r["id"], "version": r["version"], "invoice_number": n} for r, n in pairs]}
+
+        statuses = self._simultaneous([
+            batch("lote-ab", [(records[0], "NF-A"), (records[1], "NF-B")]),
+            batch("lote-ba", [(records[2], "NF-B"), (records[3], "NF-A")]),
+        ])
+        self.assertLess(statuses[0], 300, statuses)
+        self.assertEqual(statuses[1], 409, statuses)
+        self.assertEqual(self._invoice_count(), 2)

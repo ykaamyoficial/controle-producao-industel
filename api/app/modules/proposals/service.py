@@ -3192,6 +3192,7 @@ async def register_fiscal_batch(session: AsyncSession, payload: FiscalBatchReque
             records.append(record)
         # All validations complete before creating any invoice. PostgreSQL row
         # locks protect the saldo/version check from a concurrent commit.
+        await _lock_invoice_numbers(session, [row.invoice_number for row in payload.proposals])
         selections = []
         for record, request in zip(records, payload.proposals):
             await _ensure_fiscal_items_for_record(session, record)
@@ -3313,6 +3314,13 @@ async def cancel_fiscal_invoice_item(session: AsyncSession, invoice_item_id: int
     return await get_fiscal_detail(session, record_id)
 
 
+async def _lock_invoice_numbers(session: AsyncSession, numbers) -> None:
+    """O indice unico ignora serie nula: a trava por numero serializa conferir e gravar ate o commit.
+    Ordem unica: registros fiscais primeiro, depois os numeros em ordem."""
+    for number in sorted(set(numbers)):
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=f"fiscal-nf:{number}"))
+
+
 async def _ensure_invoice_number_free(session: AsyncSession, invoice_number: str, series: str | None, *, except_invoice_id: int | None = None) -> None:
     """NF cancelada nao ocupa o numero; `except_invoice_id` e a propria nota numa correcao."""
     statement = (
@@ -3430,6 +3438,7 @@ async def correct_fiscal_invoice(session: AsyncSession, invoice_id: int, payload
             raise ApiError(error_codes.FISCAL_INVOICE_WITHDRAWN, "A NF ja foi retirada pelo cliente e nao pode ser corrigida.", status_code=409)
         if not payload.items and any(item.active for item in record.items):
             raise ApiError(error_codes.FISCAL_INVOICE_CORRECTION_INVALID, "Selecione pelo menos um item fiscal.", status_code=409)
+        await _lock_invoice_numbers(session, [payload.invoice_number])
         await _ensure_invoice_number_free(session, payload.invoice_number, payload.series, except_invoice_id=invoice.id)
         previous = record.status_fiscal
         old_lines = [line for line in invoice.items if line.active]
