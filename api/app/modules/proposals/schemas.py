@@ -912,7 +912,13 @@ class GalvanizationLoadUpdate(BaseModel):
     load_weight_source: str | None = Field(default=None, max_length=20)
     expected_return_date: date | None = None
     notes: str | None = Field(default=None, max_length=1000)
-    items: list[GalvanizationLoadItemInput] | None = None
+    # Ausente ou null = nao mexer na composicao; lista vazia esvaziaria a carga.
+    items: list[GalvanizationLoadItemInput] | None = Field(default=None, min_length=1)
+
+    @field_validator("driver_name", mode="before")
+    @classmethod
+    def strip_driver(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("load_weight_source")
     @classmethod

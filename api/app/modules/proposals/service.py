@@ -989,7 +989,7 @@ async def create_galvanization_load(session: AsyncSession, payload: Galvanizatio
 
 async def update_galvanization_load(session: AsyncSession, load_id: int, payload: GalvanizationLoadUpdate, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
     try:
-        load = await _get_galvanization_load(session, load_id, for_update=True)
+        load = await _lock_load_and_proposals(session, load_id, new_item_ids=[int(item.proposal_item_id) for item in payload.items or []])
         _ensure_load_version(load, payload.version)
         _ensure_load_editable(load)
         if payload.driver_name is not None:
@@ -1024,7 +1024,7 @@ async def update_galvanization_load(session: AsyncSession, load_id: int, payload
 
 
 async def release_galvanization_load(session: AsyncSession, load_id: int, payload: GalvanizationLoadVersionRequest, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
-    load = await _get_galvanization_load(session, load_id, for_update=True)
+    load = await _lock_load_and_proposals(session, load_id)
     _ensure_load_version(load, payload.version)
     if load.status != "AGUARDANDO_LIBERACAO":
         raise ApiError(error_codes.GALVANIZATION_LOAD_INVALID_STATE, "Somente cargas aguardando liberacao podem ser enviadas.", status_code=409)
@@ -1053,12 +1053,10 @@ async def release_galvanization_load(session: AsyncSession, load_id: int, payloa
 
 
 async def register_galvanization_return(session: AsyncSession, load_id: int, payload: GalvanizationReturnRequest, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
-    load = await _get_galvanization_load(session, load_id, for_update=True)
+    # As maes entram na trava: o retorno tambem faz a mae renascer.
+    load = await _lock_load_and_proposals(session, load_id)
     if await _request_event_exists(session, request_id, event_type="GALVANIZATION_RETURN_REGISTERED", load_id=load.id):
         return await get_galvanization_load_detail(session, load_id)
-    # O retorno tambem faz a mae renascer: trava as maes e rele a carga antes de calcular qualquer coisa.
-    await _lock_family_roots(session, [int(item.proposal_id) for item in load.items], key_share=True)
-    load = await _get_galvanization_load(session, load_id, for_update=True)
     _ensure_load_version(load, payload.version)
     if load.status not in GALVANIZATION_LOAD_RETURNABLE_STATUSES:
         raise ApiError(error_codes.GALVANIZATION_LOAD_INVALID_STATE, "Somente cargas enviadas ou com retorno parcial podem receber retorno.", status_code=409)
@@ -4618,6 +4616,28 @@ async def _lock_proposal_row(session: AsyncSession, proposal_id: int) -> None:
     await session.execute(select(Proposal.id).where(Proposal.id == proposal_id).with_for_update(key_share=True))
 
 
+async def _lock_proposals_of_items(session: AsyncSession, proposal_item_ids, proposal_ids=()) -> set[int]:
+    """Trava as propostas (raizes por id, depois as filhas por id) antes de itens e cargas."""
+    ids = set(proposal_ids)
+    if proposal_item_ids:
+        ids |= set((await session.execute(select(ProposalItem.proposal_id).where(ProposalItem.id.in_(list(proposal_item_ids))))).scalars())
+    if ids:
+        await _lock_family_roots(session, ids, key_share=True)
+        await session.execute(select(Proposal.id).where(Proposal.id.in_(sorted(ids))).order_by(Proposal.id).with_for_update(key_share=True))
+    return ids
+
+
+async def _lock_load_and_proposals(session: AsyncSession, load_id: int, *, new_item_ids=()) -> GalvanizationLoad:
+    """Ordem unica com o remanejamento: propostas primeiro, a carga depois."""
+    in_load = select(GalvanizationLoadItem.proposal_id).where(GalvanizationLoadItem.load_id == load_id, GalvanizationLoadItem.active.is_(True))
+    locked = await _lock_proposals_of_items(session, new_item_ids, (await session.execute(in_load)).scalars().all())
+    load = await _get_galvanization_load(session, load_id, for_update=True)
+    # Outra escrita pos mais uma proposta na carga enquanto se esperava: travar agora inverteria a ordem.
+    if any(item.active and int(item.proposal_id) not in locked for item in load.items):
+        raise ApiError(error_codes.GALVANIZATION_LOAD_VERSION_CONFLICT, "A carga mudou durante a operacao. Recarregue os dados.", status_code=409)
+    return load
+
+
 async def get_proposal(session: AsyncSession, proposal_id: int) -> Proposal:
     proposal = (
         await session.execute(
@@ -6413,6 +6433,8 @@ async def _replace_galvanization_load_items(
     added_item_ids = new_item_ids - old_item_ids
     unchanged_item_ids = old_item_ids & new_item_ids
 
+    await _lock_proposals_of_items(session, new_item_ids, [int(item.proposal_id) for item in existing_items])
+
     # A mesma linha de ProposalItem e a unidade de saldo. O bloqueio ordenado faz
     # duas cargas concorrentes serializarem a revalidacao da disponibilidade.
     involved_item_ids = sorted(old_item_ids | new_item_ids)
@@ -6445,7 +6467,7 @@ async def _replace_galvanization_load_items(
                 .options(selectinload(Proposal.items))
                 .where(Proposal.id.in_(sorted(affected_proposal_ids)))
                 .order_by(Proposal.id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
         ).scalars().unique().all()
