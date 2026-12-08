@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.app.core import error_codes
 from api.app.core.exceptions import ApiError
 from api.app.database.session import get_db_session
-from api.app.modules.auth.dependencies import require_permission
+from api.app.modules.auth.dependencies import require_all_permissions, require_permission
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import PROPOSALS_CREATE
+from api.app.modules.auth.permissions import NOMUS_READ, PROPOSALS_CREATE, PROPOSALS_IMPORT
 from api.app.modules.nomus_integration import service as nomus_integration_service
 from api.app.modules.nomus_integration.lote import preparar_lote
 from api.app.modules.nomus_integration.schemas import NomusBatchRequest, NomusImportRequest
@@ -86,7 +86,7 @@ def _recusar_pdf_grande(path: Path) -> None:
 async def import_proposal_pdf(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+    _actor: User = Depends(require_all_permissions(PROPOSALS_CREATE, PROPOSALS_IMPORT)),
 ) -> JSONResponse:
     if not (file.filename or "").lower().endswith(".pdf"):
         raise ApiError(error_codes.PROPOSAL_IMPORT_PDF_INVALID, "Envie um arquivo PDF.", status_code=422)
@@ -133,7 +133,7 @@ async def _weight_preview(session: AsyncSession, cadastro: dict) -> dict:
 async def import_proposal_from_nomus(
     payload: NomusImportRequest,
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+    _actor: User = Depends(require_all_permissions(PROPOSALS_CREATE, PROPOSALS_IMPORT, NOMUS_READ)),
 ) -> JSONResponse:
     result = await nomus_integration_service.fetch_proposal_from_nomus(session, payload.identifier)
     content = result.to_dict()
@@ -145,7 +145,7 @@ async def import_proposal_from_nomus(
 async def import_proposals_from_nomus_batch(
     payload: NomusBatchRequest,
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+    _actor: User = Depends(require_all_permissions(PROPOSALS_CREATE, PROPOSALS_IMPORT, NOMUS_READ)),
 ) -> dict:
     return await preparar_lote(session, payload.identifiers, batch_id=uuid.uuid4().hex[:12])
 
@@ -153,7 +153,7 @@ async def import_proposals_from_nomus_batch(
 @router.get("/proposals/import/status")
 async def import_status(
     session: AsyncSession = Depends(get_db_session),
-    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+    _actor: User = Depends(require_permission(PROPOSALS_IMPORT)),
 ) -> dict:
     motivo = nomus_integration_service.motivo_indisponivel(await nomus_integration_service.load_settings(session))
     return {"nomus_disponivel": motivo is None, "motivo": motivo}

@@ -248,5 +248,10 @@
     "classification": "DATA_MIGRATION",
     "summary": "Cria reports.export e concede aos perfis que ja visualizam propostas, areas, fiscal ou logistica.",
     "justification": "Hoje a exportacao e liberada so pela tela do desktop; a API passa a cobrar."
+  },
+  "20261208_0050": {
+    "classification": "DATA_MIGRATION",
+    "summary": "Cria nomus.read e proposals.import e concede aos perfis que ja tem proposals.create.",
+    "justification": "As rotas de importacao passam a cobrar os dois codigos; quem cria proposta hoje nao pode perder a importacao."
   }
 }

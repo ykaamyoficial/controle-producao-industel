@@ -20,6 +20,8 @@ PROPOSAL_ITEMS_VIEW = "proposal_items.view"
 PROPOSAL_ITEMS_CREATE = "proposal_items.create"
 PROPOSAL_ITEMS_UPDATE = "proposal_items.update"
 PROPOSAL_ITEMS_DELETE = "proposal_items.delete"
+NOMUS_READ = "nomus.read"
+PROPOSALS_IMPORT = "proposals.import"
 PRODUCTION_VIEW = "production.view"
 PRODUCTION_UPDATE = "production.update"
 GALVANIZATION_VIEW = "galvanization.view"
@@ -66,6 +68,8 @@ OFFICIAL_PERMISSIONS = [
     (PROPOSAL_ITEMS_CREATE, "Criar itens de propostas", "proposals"),
     (PROPOSAL_ITEMS_UPDATE, "Atualizar itens de propostas", "proposals"),
     (PROPOSAL_ITEMS_DELETE, "Remover itens de propostas", "proposals"),
+    (NOMUS_READ, "Consultar o Nomus", "proposals"),
+    (PROPOSALS_IMPORT, "Importar propostas (PDF e Nomus)", "proposals"),
     (PRODUCTION_VIEW, "Visualizar Producao", "production"),
     (PRODUCTION_UPDATE, "Alterar Producao", "production"),
     (GALVANIZATION_VIEW, "Visualizar Galvanizacao", "galvanization"),
