@@ -22,6 +22,7 @@ from api.app.modules.auth.models import Permission, Role, User
 from api.app.modules.auth.permissions import ADMIN_PERMISSION_CODES
 from api.app.modules.auth.security import hash_password
 from api.app.modules.auth.tokens import utcnow
+from api.app.modules.proposals import service as proposal_service
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -338,11 +339,19 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
     def test_create_rolls_back_proposal_when_an_item_write_fails(self):
         headers = self._headers()
-        payload = _proposal_payload("CP00003-ROLLBACK", [_item_payload("1"), _item_payload("1")])
+        payload = _proposal_payload("CP00003-ROLLBACK", [_item_payload("1"), _item_payload("2")])
+        build_item = proposal_service._new_item
 
-        failed = self.client.post("/api/v1/proposals", json=payload, headers=headers)
+        async def second_item_breaks(*args, **kwargs):
+            item = await build_item(*args, **kwargs)
+            if item.item_number == "2":
+                item.description = None  # NOT NULL: o banco recusa com a proposta ja inserida na transacao
+            return item
 
-        self.assertEqual(failed.status_code, 409)
+        with patch.object(proposal_service, "_new_item", second_item_breaks):
+            failed = self.client.post("/api/v1/proposals", json=payload, headers=headers)
+
+        self.assertEqual(failed.status_code, 409, failed.text)
         lookup = self.client.get(
             "/api/v1/proposals",
             params={"proposal_number": "CP00003-ROLLBACK"},
