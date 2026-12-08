@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import re
 
@@ -20,7 +21,7 @@ from app.ui.inspection_logistics_confirm import ask_inspection_logistics_confirm
 from app.ui.nomus_api_import_dialog import NomusApiImportDialog
 from app.ui.nomus_batch_import_dialog import NomusBatchImportDialog
 from app.ui.nomus_batch_conference_dialog import NomusBatchConferenceDialog
-from app.ui.proposal_import_dialog import ProposalImportDialog
+from app.ui.proposal_import_dialog import ProposalImportDialog, quantity_text
 from app.ui.table_utils import configure_wrapping_table, resize_rows_to_contents
 
 
@@ -442,7 +443,7 @@ class ProcessFormDialog(QDialog):
                 str(item.get("item_number") or ""),
                 str(item.get("product_code") or "-"),
                 str(item.get("description") or ""),
-                str(item.get("quantity") or 1),
+                quantity_text(item.get("quantity")),
                 weight_text,
             )
             if weight is None:
@@ -469,6 +470,11 @@ class ProcessFormDialog(QDialog):
         if pending_weights:
             notices.append(
                 f"{pending_weights} item(ns) permanecem sem peso; isso nao impede o cadastro nem a movimentacao."
+            )
+        invalid = self._invalid_quantity_rows()
+        if invalid:
+            notices.append(
+                f"Item(ns) {', '.join(invalid)} sem quantidade valida; informe a quantidade real antes de salvar."
             )
         self.import_notice.setText(" ".join(notices))
         self.import_notice.show()
@@ -584,7 +590,7 @@ class ProcessFormDialog(QDialog):
         description_item = QTableWidgetItem(description)
         description_item.setTextAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.items_table.setItem(row, 2, description_item)
-        quantity_item = QTableWidgetItem(quantity or "1")
+        quantity_item = QTableWidgetItem(quantity)
         quantity_item.setTextAlignment(Qt.AlignCenter)
         self.items_table.setItem(row, 3, quantity_item)
         weight_item = QTableWidgetItem(weight)
@@ -616,6 +622,20 @@ class ProcessFormDialog(QDialog):
             self.items_table.removeRow(self.items_table.rowCount() - 1)
         self.update_items_total()
 
+    def _invalid_quantity_rows(self) -> list[str]:
+        invalid = []
+        for row in range(self.items_table.rowCount()):
+            cell = self.items_table.item(row, 3)
+            try:
+                quantity = Decimal((cell.text() if cell else "").strip().replace(",", "."))
+                valid = quantity.is_finite() and quantity > 0
+            except InvalidOperation:
+                valid = False
+            if not valid:
+                number = self.items_table.item(row, 0)
+                invalid.append((number.text().strip() if number else "") or str(row + 1))
+        return invalid
+
     def update_items_total(self, *_args):
         units = 0
         total_weight = 0.0
@@ -625,7 +645,7 @@ class ProcessFormDialog(QDialog):
             quantity_cell = self.items_table.item(row, 3)
             weight_cell = self.items_table.item(row, 4)
             try:
-                quantity = max(0, int((quantity_cell.text() if quantity_cell else "1") or 1))
+                quantity = max(0, float((quantity_cell.text() if quantity_cell else "").replace(",", ".")))
             except ValueError:
                 quantity = 0
             weight = None
@@ -640,7 +660,7 @@ class ProcessFormDialog(QDialog):
                 total_weight += quantity * weight
                 known_weights += 1
         weight_label = f"{total_weight:g} kg conhecidos" if known_weights else "peso nao informado"
-        self.items_total.setText(f"{units} unidade(s) | {weight_label} | cobertura {known_weights}/{total_items}")
+        self.items_total.setText(f"{units:g} unidade(s) | {weight_label} | cobertura {known_weights}/{total_items}")
         if total_items and known_weights == total_items:
             self.fields["peso"].setText(f"{total_weight:g}")
         else:
@@ -720,7 +740,7 @@ class ProcessFormDialog(QDialog):
                     "numero_item": number.text().strip() if number else str(row + 1),
                     "codigo_produto": code.text().strip() if code else "",
                     "descricao": description.text().strip() if description else "",
-                    "quantidade": quantity.text().strip() if quantity else "1",
+                    "quantidade": quantity.text().strip() if quantity else "",
                     "peso": weight.text().strip() if weight else "",
                     "produzir_internamente": produce.currentData() if isinstance(produce, QComboBox) else "indefinido",
                     "motivo_nao_produzir": reason.currentData() if isinstance(reason, QComboBox) else "",
@@ -728,6 +748,15 @@ class ProcessFormDialog(QDialog):
                     "observacao_fluxo_item": flow_note.text().strip() if isinstance(flow_note, QLineEdit) else "",
                 })
             data["itens"] = items
+            invalid = self._invalid_quantity_rows()
+            if invalid:
+                QMessageBox.warning(
+                    self,
+                    "Salvar proposta",
+                    f"Quantidade vazia, zero ou invalida no(s) item(ns) {', '.join(invalid)}. "
+                    "Informe a quantidade real ou remova o item. Nada foi gravado.",
+                )
+                return
         data["precisa_inspecao"] = self.requires_inspection.isChecked()
         data["_import_source"] = self.import_source
         try:

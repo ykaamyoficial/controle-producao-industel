@@ -139,3 +139,33 @@ def test_lote_igual():
     assert [alvo["state"] for alvo in api] == [estado for estado, _ in desktop]
     for alvo, (_, corpo) in zip(api, desktop):
         assert diferencas(corpo or {}, alvo["cadastro"] or {}) == []
+
+
+def test_peso_total_do_item_nao_vira_peso_unitario():
+    from api.app.modules.proposal_import.cadastro import preparar_cadastro
+
+    itens = [{"item": "1", "descricaoProduto": "VIGA", "qtde": "6", "pesoTotal": "60"}]
+    respostas = {("propostas", 1): [_proposta(itens=itens)]}
+    desktop = cadastro_nomus_do_desktop(NomusFalso(respostas), "CP05252")
+    resultado = ImportadorApi(NomusFalso(respostas)).fetch_proposal("CP05252").to_dict()
+
+    assert (desktop["items"][0]["unit_weight"], desktop["items"][0]["total_weight"]) == ("10.0000", "60.0000")
+    assert diferencas(desktop, preparar_cadastro(resultado, origem="NOMUS_API")["cadastro"]) == []
+
+
+def _nomus_com_quantidade(quantidade):
+    itens = [{"item": "1", "descricaoProduto": "VIGA", "qtde": quantidade}]
+    return NomusFalso({("propostas", 1): [_proposta(itens=itens)]})
+
+
+@pytest.mark.parametrize(
+    ("lida", "gravada"),
+    [("2,5", "2.5000"), ("0.250", "0.2500"), ("1,125", "1.1250"), ("1.800", "1800.0000")],
+)
+def test_quantidade_do_nomus_e_mantida(lida, gravada):
+    assert cadastro_nomus_do_desktop(_nomus_com_quantidade(lida), "CP05252")["items"][0]["quantity"] == gravada
+
+
+@pytest.mark.parametrize("lida", ["0", "", "-2", None])
+def test_quantidade_invalida_do_nomus_nao_e_gravada(lida):
+    assert cadastro_nomus_do_desktop(_nomus_com_quantidade(lida), "CP05252") is None

@@ -104,6 +104,26 @@ class NomusFormTransferTests(unittest.TestCase):
         self.assertEqual(self.form.import_metadata["hash_sha256"], "a" * 64)
         self.assert_database_unchanged()
 
+    def test_invalid_quantity_is_shown_and_refused_on_save(self):
+        data = reviewed_data()
+        data["items"][1]["quantity"] = 0
+        self.assertTrue(self.form.apply_import_data(data))
+        self.assertEqual(self.form.items_table.item(1, 3).text(), "0")
+        self.assertIn("quantidade", self.form.import_notice.text())
+
+        with patch("app.ui.process_form_dialog.QMessageBox.warning") as warning:
+            self.form.save()
+
+        self.assertIn("2", warning.call_args.args[2])
+        self.assertEqual(self.service.save_calls, [])
+
+    def test_fractional_quantity_counts_in_total_weight(self):
+        data = reviewed_data()
+        data["items"] = [{**data["items"][0], "quantity": 2.5, "weight_kg": 10}]
+        self.assertTrue(self.form.apply_import_data(data))
+        self.assertEqual(self.form.items_table.item(0, 3).text(), "2,5")
+        self.assertEqual(self.form.fields["peso"].text(), "25")
+
     def test_relative_deadline_is_calculated_and_transferred(self):
         self.assertTrue(self.form.apply_import_data(reviewed_data()))
         self.assertEqual(self.form.fields["prazo_entrega"].text(), "15/06/2026")
