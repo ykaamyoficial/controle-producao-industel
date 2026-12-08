@@ -139,3 +139,15 @@ def test_lote_igual():
     assert [alvo["state"] for alvo in api] == [estado for estado, _ in desktop]
     for alvo, (_, corpo) in zip(api, desktop):
         assert diferencas(corpo or {}, alvo["cadastro"] or {}) == []
+
+
+def test_peso_total_do_item_nao_vira_peso_unitario():
+    from api.app.modules.proposal_import.cadastro import preparar_cadastro
+
+    itens = [{"item": "1", "descricaoProduto": "VIGA", "qtde": "6", "pesoTotal": "60"}]
+    respostas = {("propostas", 1): [_proposta(itens=itens)]}
+    desktop = cadastro_nomus_do_desktop(NomusFalso(respostas), "CP05252")
+    resultado = ImportadorApi(NomusFalso(respostas)).fetch_proposal("CP05252").to_dict()
+
+    assert (desktop["items"][0]["unit_weight"], desktop["items"][0]["total_weight"]) == ("10.0000", "60.0000")
+    assert diferencas(desktop, preparar_cadastro(resultado, origem="NOMUS_API")["cadastro"]) == []
