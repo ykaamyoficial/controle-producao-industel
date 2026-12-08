@@ -2144,7 +2144,7 @@ def _proposal_update_payload(data: dict[str, Any], current: dict[str, Any]) -> d
 
 def _item_create_payload(item: dict[str, Any]) -> dict[str, Any]:
     try:
-        quantity = Decimal(str(item.get("quantidade") or "1").replace(",", ".")).quantize(Decimal("0.0001"))
+        quantity = Decimal(str(item.get("quantidade") or "").replace(",", ".")).quantize(Decimal("0.0001"))
     except InvalidOperation as exc:
         raise OfficialProposalStorageError(f"Quantidade invalida no item {item.get('numero_item') or '?'}.") from exc
     weight_text = _optional_known_decimal(item.get("peso"))

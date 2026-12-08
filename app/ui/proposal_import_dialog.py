@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 import hashlib
 from pathlib import Path
 import re
@@ -27,11 +28,25 @@ from PySide6.QtWidgets import (
 
 from app.services.nomus_pdf_parser import NomusPdfParserError, parse_nomus_pdf as parse_nomus_pdf_legacy
 from app.services.proposal_import import import_nomus_pdf as import_nomus_pdf_hybrid
+from app.services.proposal_import.normalizers import NormalizationError, normalize_quantity_br
 from app.ui.components.dialog_shell import dialog_footer, dialog_header
 from app.ui.components.modern_button import ModernButton
 from app.ui.dialog_utils import apply_large_dialog_geometry, style_dialog_from_parent
 from app.ui.proposal_import_viewmodel import ImportVisualModel, build_import_visual_model
 from app.ui.table_utils import configure_wrapping_table, resize_rows_to_contents
+
+
+def quantity_text(value: Any) -> str:
+    """Quantidade real para a tabela; fracao com virgula, porque "1.125" e lido como milhar."""
+    if value is None:
+        return ""
+    try:
+        text = format(Decimal(str(value)), "f")
+    except InvalidOperation:
+        return str(value)
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",")
 
 
 class ProposalImportDialog(QDialog):
@@ -349,7 +364,7 @@ class ProposalImportDialog(QDialog):
             item.get("product_code"),
             item.get("description"),
             item.get("unit"),
-            item.get("quantity"),
+            quantity_text(item.get("quantity")),
             "" if weight is None else f"{float(weight):g}",
             item.get("confidence_label") or "",
         ]
@@ -411,7 +426,7 @@ class ProposalImportDialog(QDialog):
                     "product_code": item.get("product_code"),
                     "description": item.get("description"),
                     "unit": item.get("unit"),
-                    "quantity": item.get("quantity") or 0,
+                    "quantity": item.get("quantity"),
                     "weight_kg": item.get("weight_kg"),
                     "weight_needs_confirmation": weight_missing,
                     "needs_confirmation": needs_confirmation,
@@ -618,9 +633,12 @@ class ProposalImportDialog(QDialog):
             except ValueError:
                 weight = None
             try:
-                quantity = int(text_at(4))
-            except ValueError:
-                quantity = 0
+                parsed = normalize_quantity_br(text_at(4))
+            except NormalizationError:
+                parsed = None
+            quantity = 0
+            if parsed is not None and parsed.is_finite():
+                quantity = int(parsed) if parsed == parsed.to_integral_value() else float(parsed)
             items.append(
                 {
                     "item_number": text_at(0),

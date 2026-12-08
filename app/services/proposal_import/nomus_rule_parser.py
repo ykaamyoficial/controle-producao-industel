@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import datetime
+from decimal import Decimal
 
 from .normalizers import normalize_description, normalize_quantity_br
 from .schemas import (
@@ -96,8 +97,10 @@ def _field(value, confidence: float = 0.0, needs_confirmation: bool = True, sour
     return ProposalImportField(value=value, confidence=confidence, needs_confirmation=needs_confirmation, source=source)
 
 
-def _parse_quantity(raw: str) -> int:
-    return int(normalize_quantity_br(raw))
+def _parse_quantity(raw: str) -> int | Decimal:
+    # Fracao nunca e cortada.
+    quantity = normalize_quantity_br(raw)
+    return int(quantity) if quantity == quantity.to_integral_value() else quantity
 
 
 def _clean_space(value: str) -> str:
