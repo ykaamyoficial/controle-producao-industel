@@ -36,6 +36,7 @@ class ProposalItemSummary(BaseModel):
     notes: str | None = None
     flow_editable: bool = True
     flow_lock_reason: str | None = None
+    non_production_reason: str | None = None
 
 
 class ProposalItemDetail(ProposalItemSummary):
@@ -912,7 +913,13 @@ class GalvanizationLoadUpdate(BaseModel):
     load_weight_source: str | None = Field(default=None, max_length=20)
     expected_return_date: date | None = None
     notes: str | None = Field(default=None, max_length=1000)
-    items: list[GalvanizationLoadItemInput] | None = None
+    # Ausente ou null = nao mexer na composicao; lista vazia esvaziaria a carga.
+    items: list[GalvanizationLoadItemInput] | None = Field(default=None, min_length=1)
+
+    @field_validator("driver_name", mode="before")
+    @classmethod
+    def strip_driver(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("load_weight_source")
     @classmethod
@@ -1592,7 +1599,7 @@ class FiscalRegisterInvoiceRequest(BaseModel):
     issued_at: datetime | None = None
     source: str = Field(default="MANUAL", max_length=40)
     observation: str | None = Field(default=None, max_length=1000)
-    items: list[FiscalEmissionItemInput] | None = None
+    items: list[FiscalEmissionItemInput] | None = Field(default=None, min_length=1)
 
     @field_validator("invoice_number", "series", "access_key", "source", mode="before")
     @classmethod
@@ -1619,7 +1626,7 @@ class FiscalBatchProposalInput(BaseModel):
     issued_at: datetime | None = None
     source: str = Field(default="MANUAL", max_length=40)
     observation: str | None = Field(default=None, max_length=1000)
-    items: list[FiscalEmissionItemInput] | None = None
+    items: list[FiscalEmissionItemInput] | None = Field(default=None, min_length=1)
 
     @field_validator("invoice_number", "series", "source", mode="before")
     @classmethod

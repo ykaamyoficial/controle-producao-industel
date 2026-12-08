@@ -189,6 +189,7 @@ def build_compensation_plan(
     allocations_by_item: dict[int, list[Allocation]] = {}
     for allocation in allocations:
         allocations_by_item.setdefault(allocation.destination_item_id, []).append(allocation)
+    taken_by_source: dict[int, Decimal] = {}  # o saldo de uma origem vale para o plano inteiro, nao por item destino
 
     for requested in sorted(requested_items, key=lambda row: row.destination_item_id):
         destination_snapshot = item_snapshots.get(requested.destination_item_id)
@@ -235,7 +236,7 @@ def build_compensation_plan(
                 errors.append(CompensationError("OPERATIONAL_STATE_NOT_SUPPORTED", "Itens pendentes de galvanizacao nao podem ser origem de remanejamento ate essa etapa ficar rastreavel quantitativamente.", destination_item_id=requested.destination_item_id, source_item_id=allocation.source_item_id))
                 item_has_error = True
                 continue
-            if qty > source_snapshot.available_for_transfer:
+            if taken_by_source.get(allocation.source_item_id, ZERO) + qty > source_snapshot.available_for_transfer:
                 errors.append(CompensationError("ALLOCATION_EXCEEDS_SOURCE_SNAPSHOT", "Quantidade alocada excede o saldo disponivel (fotografia) da origem.", destination_item_id=requested.destination_item_id, source_item_id=allocation.source_item_id))
                 item_has_error = True
                 continue
@@ -249,6 +250,7 @@ def build_compensation_plan(
                 obligation_quantity_to_source=qty,
             ))
             allocated_total += qty
+            taken_by_source[allocation.source_item_id] = taken_by_source.get(allocation.source_item_id, ZERO) + qty
 
         if allocated_total > requested.requested_quantity:
             errors.append(CompensationError("ALLOCATION_EXCEEDS_REQUEST", "Soma das alocacoes excede a quantidade solicitada para o item.", destination_item_id=requested.destination_item_id))

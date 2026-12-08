@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.app.database.session import get_db_session
-from api.app.modules.auth.dependencies import require_permission
+from api.app.modules.auth.dependencies import require_all_permissions, require_permission
 from api.app.modules.auth.models import User
-from api.app.modules.auth.permissions import LOGISTICS_EDIT, LOGISTICS_VIEW
-from api.app.modules.logistics import schemas, service
+from api.app.modules.auth.permissions import LOGISTICS_EDIT, LOGISTICS_VIEW, REPORTS_EXPORT
+from api.app.modules.auth.tokens import utcnow
+from api.app.modules.logistics import reports, schemas, service
+from api.app.modules.reports.export import attachment_response
 
 router = APIRouter(prefix="/logistics", tags=["logistics"])
 
 _view = require_permission(LOGISTICS_VIEW)
 _edit = require_permission(LOGISTICS_EDIT)
+_export = require_all_permissions(LOGISTICS_VIEW, REPORTS_EXPORT)
 
 
 def _rid(request: Request) -> str | None:
@@ -35,6 +40,18 @@ async def list_logs(
     return await service.list_logs(
         session, stage=stage, search=search, in_load=in_load, state=state, load_id=load_id, limit=limit, offset=offset,
     )
+
+
+@router.get("/reports/logs.xlsx")
+async def export_logs_xlsx(
+    stage: str | None = Query(None, pattern="^(reservada|docs|aprovada|entregue)$"),
+    search: str | None = Query(None, max_length=120),
+    in_load: bool | None = Query(None),
+    state: str | None = Query(None, max_length=40),
+    session: AsyncSession = Depends(get_db_session), _actor: User = Depends(_export),
+):
+    data = await reports.build_logs_xlsx(session, stage=stage, search=search, in_load=in_load, state=state)
+    return attachment_response(data, "LOGs.xlsx", reports.XLSX_MEDIA_TYPE)
 
 
 @router.get("/log-states", response_model=list[str])  # antes de /logs/{log_id}
@@ -141,3 +158,36 @@ async def remove_log_from_load(load_id: int, log_id: int, request: Request, sess
 async def delete_load(load_id: int, request: Request, session: AsyncSession = Depends(get_db_session), actor: User = Depends(_edit)):
     await service.delete_load(session, load_id, actor, _rid(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- Relatorios do LOG e da carga ---------------------------------------------------------------
+
+
+async def _report_pdf(session, build_html, record, items, kind: str, actor: User) -> Response:
+    weights = {row.proposal_id: (row.total_kg, row.missing_items) for row in await reports.weight_rows(session, items)}
+    data = await asyncio.to_thread(lambda: reports.render_pdf(build_html(record, weights), actor.display_name, utcnow()))
+    return attachment_response(data, reports.report_filename(kind, record.code), reports.PDF_MEDIA_TYPE)
+
+
+@router.get("/logs/{log_id}/report-weights", response_model=list[schemas.ReportWeightOut])
+async def log_report_weights(log_id: int, session: AsyncSession = Depends(get_db_session), _actor: User = Depends(_view)):
+    return await reports.weight_rows(session, (await service.get_log(session, log_id)).items)
+
+
+@router.get("/logs/{log_id}/report.pdf")
+async def log_report_pdf(log_id: int, session: AsyncSession = Depends(get_db_session), actor: User = Depends(_export)):
+    log = await service.get_log(session, log_id)
+    return await _report_pdf(session, reports.log_report_html, log, log.items, "LOG", actor)
+
+
+@router.get("/loads/{load_id}/report-weights", response_model=list[schemas.ReportWeightOut])
+async def load_report_weights(load_id: int, session: AsyncSession = Depends(get_db_session), _actor: User = Depends(_view)):
+    load = await service.get_load(session, load_id)
+    return await reports.weight_rows(session, [item for log in load.logs for item in log.items])
+
+
+@router.get("/loads/{load_id}/report.pdf")
+async def load_report_pdf(load_id: int, session: AsyncSession = Depends(get_db_session), actor: User = Depends(_export)):
+    load = await service.get_load(session, load_id)
+    items = [item for log in load.logs for item in log.items]
+    return await _report_pdf(session, reports.load_report_html, load, items, "Carga", actor)

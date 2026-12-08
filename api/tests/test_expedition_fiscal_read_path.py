@@ -54,7 +54,7 @@ EXPECTED_FISCAL_BY_SITUATION = {
 EXPECTED_FISCAL_SEARCH_BETA = ["EXP-E", "EXP-B"]
 EXPECTED_INDICATORS = {
     "falta_emitir": 4, "nf_parcial": 1, "nf_emitida": 1, "pendencia_critica": 1, "entregues_sem_nf": 1,
-    "peso_pendente": "42.0000", "peso_faturado": "14.0000", "mais_7_dias_sem_emissao": 0,
+    "peso_pendente": "45.5000", "peso_faturado": "10.5000", "mais_7_dias_sem_emissao": 0,
 }
 EXPECTED_INDICATOR_ROWS = {
     "falta_emitir": ["EXP-A", "EXP-D", "EXP-E", "EXP-F"],
@@ -248,7 +248,7 @@ class ExpeditionFiscalReadPathTests(unittest.TestCase):
         cli = self._corpo("POR_CLIENTE")
         self.assertEqual(sum(int(r["propostas"]) for r in cli["rows"]), 6)
         self.assertEqual(sum(int(r["falta_emitir"]) for r in cli["rows"]), 4)
-        self.assertEqual(cli["cards"][-1]["value"], "42")
+        self.assertEqual(cli["cards"][-1]["value"], "45.5")
         periodo = self._corpo("POR_PERIODO")
         self.assertEqual([(r["periodo"], r["propostas"]) for r in periodo["rows"]], [(datetime.now(UTC).strftime("%m/%Y"), 6)])
 

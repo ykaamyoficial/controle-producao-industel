@@ -44,7 +44,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
         return self._post(f"/api/v1/proposals/{proposal['id']}/status", {"version": proposal["version"], "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"})
 
     def _produce(self, proposal):
-        released = self._release(proposal)
+        released = self._release(proposal) if proposal["current_area"] == "CONTROLE_GERAL" else proposal
         started = self._post(f"/api/v1/production/proposals/{proposal['id']}/start", {"version": released["version"]})
         return self._post(f"/api/v1/production/proposals/{proposal['id']}/complete-items", {"version": started["version"]})
 
@@ -73,7 +73,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
 
     def _undefined_destination(self, number, quantity="10.0000"):
         payload = _proposal_payload(number, [_item_payload("1", product_code=CODE, quantity=quantity, produce_internally=None, requires_galvanization=None)])
-        return self._post("/api/v1/proposals", payload)
+        return self._release(self._post("/api/v1/proposals", payload))
 
     def _stages(self, proposal_id):
         body = self._get("/api/v1/shipping/remanagements/stage-ledger", proposal_id=proposal_id)
@@ -108,7 +108,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
     # ---- origem que so galvaniza -> destino que fabrica e galvaniza -------------------------------------------
     def test_a_source_that_only_galvanizes_gives_ready_pieces_to_a_destination_that_also_produces(self):
         source, source_item_id = self._galvanize_only_source("FLX-A1")
-        destination = self._proposal("FLX-B1")
+        destination = self._release(self._proposal("FLX-B1"))
         destination_item_id = destination["items"][0]["id"]
         before = self._total(source["id"], destination["id"])
 
@@ -156,6 +156,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
         destination_item_id = destination["items"][0]["id"]
         before = self._total(source["id"], destination["id"])
         destination_before = self._get(f"/api/v1/proposals/{destination['id']}")
+        self.assertEqual((destination_before["current_area"], destination_before["items"][0]["flow_defined"]), ("PRODUCAO", False))
 
         availability = self._availability(destination, destination_item_id, "4.0000")
         self.assertEqual([c["source_proposal_id"] for c in availability["items"][0]["candidates"]], [source["id"]])
@@ -215,7 +216,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
 
     def test_a_galvanized_destination_that_has_not_been_produced_can_receive_from_a_source_that_does_not_galvanize(self):
         source, source_item_id = self._simple_source("FLX-A5")
-        destination = self._proposal("FLX-B5")
+        destination = self._release(self._proposal("FLX-B5"))
         destination_item_id = destination["items"][0]["id"]
         before = self._total(source["id"], destination["id"])
         payload = self._payload(destination, destination_item_id, source, source_item_id, "4.0000", "flx-op-0005")
@@ -242,7 +243,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
 
     def test_badges_follow_the_remanagement_until_both_proposals_are_whole_again(self):
         source, source_item_id = self._simple_source("FLX-A6")
-        destination = self._proposal("FLX-B6", produce=True, galvanize=False)
+        destination = self._release(self._proposal("FLX-B6", produce=True, galvanize=False))
         destination_item_id = destination["items"][0]["id"]
         self.assertIsNone(self._badge(source["id"]))
         self.assertIsNone(self._badge(destination["id"]))
@@ -272,7 +273,7 @@ class DifferentFlowsRemanagementTests(unittest.TestCase):
 
     def test_a_proposal_that_gave_everything_is_substituted_and_the_fully_served_destination_has_no_badge(self):
         source, source_item_id = self._simple_source("FLX-A7")
-        destination = self._proposal("FLX-B7", produce=True, galvanize=False)
+        destination = self._release(self._proposal("FLX-B7", produce=True, galvanize=False))
         destination_item_id = destination["items"][0]["id"]
         self._post("/api/v1/shipping/remanagements/confirm", self._payload(destination, destination_item_id, source, source_item_id, "10.0000", "flx-op-0007"))
 

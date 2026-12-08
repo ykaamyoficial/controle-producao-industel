@@ -307,3 +307,19 @@ def test_future_mutation_plan_mirrors_transfer_direction_without_applying_anythi
     # mesma direcao usada por ProductionAllocationTransfer no fluxo real.
     assert mutations.production_obligation_transfers == [{"from_item_id": 1, "to_item_id": 2, "quantity": "10.0000"}]
     assert {(row["proposal_id"], row["item_id"]) for row in mutations.status_recalculations} == {(100, 1), (200, 2)}
+
+
+def test_same_source_balance_is_shared_between_destination_items():
+    snapshots = {1: _snapshot(1, 100, available="10"), 3: _snapshot(3, 100, available="10"), 2: _snapshot(2, 200, available="10")}
+    plan = build_compensation_plan(
+        destination_proposal_id=100,
+        requested_items=[RequestedItem(destination_item_id=1, requested_quantity=Decimal("10")), RequestedItem(destination_item_id=3, requested_quantity=Decimal("10"))],
+        allocations=[
+            Allocation(destination_item_id=1, source_proposal_id=200, source_item_id=2, allocated_quantity=Decimal("6")),
+            Allocation(destination_item_id=3, source_proposal_id=200, source_item_id=2, allocated_quantity=Decimal("6")),
+        ],
+        item_snapshots=snapshots,
+    )
+    assert not plan.valid
+    assert [(error.code, error.destination_item_id, error.source_item_id) for error in plan.errors] == [("ALLOCATION_EXCEEDS_SOURCE_SNAPSHOT", 3, 2)]
+    assert plan.total_ready_transferred == Decimal("6")

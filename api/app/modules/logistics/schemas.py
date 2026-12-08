@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -249,6 +250,14 @@ class EligibleProposalOut(BaseModel):
 class EligibleProposalList(BaseModel):
     items: list[EligibleProposalOut]
     total: int
+
+
+class ReportWeightOut(BaseModel):
+    proposal_id: int
+    proposal_number: str
+    customer_name: str
+    total_kg: Decimal | None  # None: nenhum item com peso (nao e zero)
+    missing_items: int
 
 
 class LoadLogOut(LogOut):

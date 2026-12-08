@@ -314,7 +314,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
         blocked = self.client.post(
             f"/api/v1/fiscal/records/{record['id']}/invoices",
-            json={"version": detail["version"], "invoice_number": "NF-BLOCKED", "items": []},
+            json={"version": detail["version"], "invoice_number": "NF-BLOCKED"},
             headers=headers,
         )
         self.assertEqual(blocked.status_code, 409)
@@ -1251,6 +1251,9 @@ class ProposalsIntegrationTests(unittest.TestCase):
         self.assertEqual(flow.status_code, 200)
         self.assertEqual(flow.json()["items"][0]["produce_internally"], "NAO")
         self.assertTrue(flow.json()["items"][0]["produced"])
+        # A web recarrega o item salvo como "nao produzir" pelo motivo gravado.
+        reread = self.client.get(f"/api/v1/production/proposals/{proposal['id']}", headers=headers).json()
+        self.assertEqual(reread["items"][0].get("non_production_reason"), "pronta_entrega")
 
         item = flow.json()["items"][1]
         weights = self.client.patch(
@@ -1777,17 +1780,17 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json={"version": edited_body["version"], "items": []},
             headers=headers,
         )
-        self.assertEqual(emptied.status_code, 200, emptied.text)
-        self.assertEqual(emptied.json()["items"], [])
-        for proposal_id in (kept["id"], added["id"]):
-            proposal_after = self.client.get(f"/api/v1/proposals/{proposal_id}", headers=headers).json()
-            self.assertEqual(proposal_after["galvanization_status"], "AGUARDANDO_ENVIO")
+        self.assertEqual(emptied.status_code, 422, emptied.text)
+        load_after = self.client.get(f"/api/v1/galvanization/loads/{load['id']}", headers=headers).json()
+        self.assertEqual(load_after["version"], edited_body["version"])
+        self.assertEqual(len(load_after["items"]), 2)
 
     def test_galvanization_load_edit_keeps_status_when_another_draft_link_exists(self):
         headers = self._headers()
         proposal = self._proposal_ready_for_galvanization(
             "CP-LOAD-EDIT-OTHER", headers, [_item_payload("1"), _item_payload("2")]
         )
+        filler = self._proposal_ready_for_galvanization("CP-LOAD-EDIT-FILLER", headers, [_item_payload("1")])
         first_load = self.client.post(
             "/api/v1/galvanization/loads",
             json={"driver_name": "Motorista 1", "items": [{"proposal_item_id": proposal["items"][0]["id"]}]},
@@ -1802,7 +1805,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
         removed_from_first = self.client.patch(
             f"/api/v1/galvanization/loads/{first_load['id']}",
-            json={"version": first_load["version"], "items": []},
+            json={"version": first_load["version"], "items": [{"proposal_item_id": filler["items"][0]["id"]}]},
             headers=headers,
         )
         self.assertEqual(removed_from_first.status_code, 200, removed_from_first.text)
@@ -1826,7 +1829,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
         self.assertEqual(rebuilt_first.status_code, 200, rebuilt_first.text)
         removed_again = self.client.patch(
             f"/api/v1/galvanization/loads/{first_load['id']}",
-            json={"version": rebuilt_first.json()["version"], "items": []},
+            json={"version": rebuilt_first.json()["version"], "items": [{"proposal_item_id": filler["items"][0]["id"]}]},
             headers=headers,
         )
         self.assertEqual(removed_again.status_code, 200, removed_again.text)
@@ -1853,7 +1856,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
         ).json()
         removed_after_partial = self.client.patch(
             f"/api/v1/galvanization/loads/{first_load['id']}",
-            json={"version": rebuilt_after_partial["version"], "items": []},
+            json={"version": rebuilt_after_partial["version"], "items": [{"proposal_item_id": filler["items"][0]["id"]}]},
             headers=headers,
         )
         self.assertEqual(removed_after_partial.status_code, 200, removed_after_partial.text)
@@ -1863,6 +1866,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
     def test_galvanization_load_edit_preserves_cancelled_terminal_state_and_rejects_addition(self):
         headers = self._headers()
         linked = self._proposal_ready_for_galvanization("CP-LOAD-EDIT-CANCELLED", headers, [_item_payload("1")])
+        filler = self._proposal_ready_for_galvanization("CP-LOAD-EDIT-FILLER-C", headers, [_item_payload("1")])
         load = self.client.post(
             "/api/v1/galvanization/loads",
             json={"driver_name": "Motorista", "items": [{"proposal_item_id": linked["items"][0]["id"]}]},
@@ -1878,7 +1882,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
         removed = self.client.patch(
             f"/api/v1/galvanization/loads/{load['id']}",
-            json={"version": load["version"], "items": []},
+            json={"version": load["version"], "items": [{"proposal_item_id": filler["items"][0]["id"]}]},
             headers=headers,
         )
         self.assertEqual(removed.status_code, 200, removed.text)
@@ -1934,7 +1938,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
         ).json()
         historical_edit = self.client.patch(
             f"/api/v1/galvanization/loads/{load['id']}",
-            json={"version": released["version"], "items": []},
+            json={"version": released["version"], "items": [{"proposal_item_id": second["items"][0]["id"]}]},
             headers=headers,
         )
         self.assertEqual(historical_edit.status_code, 409)
@@ -1963,7 +1967,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
                 )
 
             with ThreadPoolExecutor(max_workers=2) as executor:
-                responses = list(executor.map(edit, [(clients[0], []), (clients[1], [{"proposal_item_id": item_id}])]))
+                responses = list(executor.map(edit, [(clients[0], [{"proposal_item_id": item_id, "sent_quantity": "1"}]), (clients[1], [{"proposal_item_id": item_id}])]))
         finally:
             for client in clients:
                 client.__exit__(None, None, None)
@@ -2200,6 +2204,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
     def test_compensated_remanagement_moves_ready_and_productive_allocation_without_delivery(self):
         headers = self._headers()
         destination = self.client.post("/api/v1/proposals", json=_proposal_payload("CP03003", [_item_payload("1", requires_galvanization=False)]), headers=headers).json()
+        destination = self._release_to_production(destination, headers)
         source = self._proposal_ready_for_expedition("CP03004", headers, [_item_payload("1", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
         source_item = source_detail["items"][0]
@@ -2490,6 +2495,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03140", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03141", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2528,6 +2534,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03150", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source_a = self._proposal_ready_for_expedition("CP03151", headers, [_item_payload("1", product_code="300.23", quantity="12.0000", requires_galvanization=False)])
         source_b = self._proposal_ready_for_expedition("CP03152", headers, [_item_payload("1", product_code="300.23", quantity="5.0000", requires_galvanization=False)])
@@ -2563,6 +2570,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03160", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         wrong_code_source = self._proposal_ready_for_expedition("CP03161", headers, [_item_payload("1", product_code="999.99", quantity="10.0000", requires_galvanization=False)])
         wrong_code_item_id = self.client.get(f"/api/v1/shipping/proposals/{wrong_code_source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2603,6 +2611,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03170", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03171", headers, [_item_payload("1", product_code="300.23", quantity="4.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2628,6 +2637,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03180", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03181", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2665,6 +2675,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03190", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03191", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2692,6 +2703,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03200", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03201", headers, [_item_payload("1", product_code="300.23", quantity="14.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2723,6 +2735,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03210", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03211", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
@@ -2761,6 +2774,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             ]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         item1_id = destination["items"][0]["id"]
         item2_id = destination["items"][1]["id"]
         source_a = self._proposal_ready_for_expedition("CP03221", headers, [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)])
@@ -2794,6 +2808,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
     def test_compensated_remanagement_concurrency_never_overspends_source_ready_balance(self):
         headers = self._headers()
         destination = self.client.post("/api/v1/proposals", json=_proposal_payload("CP03005", [_item_payload("1", requires_galvanization=False)]), headers=headers).json()
+        destination = self._release_to_production(destination, headers)
         source = self._proposal_ready_for_expedition("CP03006", headers, [_item_payload("1", requires_galvanization=False)])
         source_detail = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()
         destination = self.client.get(f"/api/v1/proposals/{destination['id']}", headers=headers).json()
@@ -2833,6 +2848,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03230", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03231", headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2876,6 +2892,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03240", [_item_payload("1", product_code="300.23", quantity="20.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source_a = self._proposal_ready_for_expedition("CP03241", headers, [_item_payload("1", product_code="300.23", quantity="12.0000", requires_galvanization=False)])
         source_b = self._proposal_ready_for_expedition("CP03242", headers, [_item_payload("1", product_code="300.23", quantity="8.0000", requires_galvanization=False)])
@@ -2930,6 +2947,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03250", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03251", headers, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -2959,12 +2977,13 @@ class ProposalsIntegrationTests(unittest.TestCase):
         self.assertEqual([a for a in body["anomalies"] if a["severity"] == "ERROR"], [])
         return body["items"][0]
 
-    def _remanagement_pair(self, headers, destination_number, source_number):
+    def _remanagement_pair(self, headers, destination_number, source_number, extra_destination_items=()):
         destination = self.client.post(
             "/api/v1/proposals",
-            json=_proposal_payload(destination_number, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
+            json=_proposal_payload(destination_number, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False), *extra_destination_items]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition(source_number, headers, [_item_payload("1", product_code="300.23", quantity="15.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -3031,7 +3050,8 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
     def test_remanagement_confirm_rejects_a_destination_without_pieces_in_flight(self):
         headers = self._headers()
-        destination, source, payload = self._remanagement_pair(headers, "CP03295", "CP03296")
+        # O segundo item mantem o destino em Producao: a recusa abaixo tem de ser pela falta de pecas, nao pela area.
+        destination, source, payload = self._remanagement_pair(headers, "CP03295", "CP03296", [_item_payload("2", product_code="999.99", requires_galvanization=False)])
         # Primeiro remanejamento leva as 10 pecas em andamento do destino...
         first = self.client.post("/api/v1/shipping/remanagements/confirm", json={**payload, "operation_id": "stage-swap-op-0003"}, headers=headers)
         self.assertEqual(first.status_code, 201, first.text)
@@ -3045,6 +3065,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
         }
         response = self.client.post("/api/v1/shipping/remanagements/confirm", json=retry, headers=headers)
         self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["error"].get("details", {}).get("code"), "ALLOCATION_EXCEEDS_REQUEST", response.text)
         self.assertEqual(self.client.get(f"/api/v1/shipping/remanagements?proposal_id={second_source['id']}", headers=headers).json()["total"], 0)
 
     def test_remanagement_confirm_rejects_incompatible_plan_and_persists_nothing(self):
@@ -3054,6 +3075,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03260", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         wrong_code_source = self._proposal_ready_for_expedition("CP03261", headers, [_item_payload("1", product_code="999.99", quantity="10.0000", requires_galvanization=False)])
         wrong_code_item_id = self.client.get(f"/api/v1/shipping/proposals/{wrong_code_source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]
@@ -3081,6 +3103,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03270", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
 
         self_reference = self.client.post(
@@ -3119,6 +3142,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
             json=_proposal_payload("CP03280", [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
             headers=headers,
         ).json()
+        destination = self._release_to_production(destination, headers)
         destination_item_id = destination["items"][0]["id"]
         source = self._proposal_ready_for_expedition("CP03281", headers, [_item_payload("1", product_code="300.23", quantity="3.0000", requires_galvanization=False)])
         source_item_id = self.client.get(f"/api/v1/shipping/proposals/{source['id']}", headers=headers).json()["items"][0]["proposal_item_id"]

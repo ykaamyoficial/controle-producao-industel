@@ -316,6 +316,7 @@ def item_summary(row: ProposalItem) -> ProposalItemSummary:
         version=row.version,
         active=row.active,
         notes=row.notes,
+        non_production_reason=row.non_production_reason,
         flow_editable=lock_reason is None,
         flow_lock_reason=lock_reason,
     )
@@ -989,7 +990,7 @@ async def create_galvanization_load(session: AsyncSession, payload: Galvanizatio
 
 async def update_galvanization_load(session: AsyncSession, load_id: int, payload: GalvanizationLoadUpdate, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
     try:
-        load = await _get_galvanization_load(session, load_id, for_update=True)
+        load = await _lock_load_and_proposals(session, load_id, new_item_ids=[int(item.proposal_item_id) for item in payload.items or []])
         _ensure_load_version(load, payload.version)
         _ensure_load_editable(load)
         if payload.driver_name is not None:
@@ -1024,7 +1025,7 @@ async def update_galvanization_load(session: AsyncSession, load_id: int, payload
 
 
 async def release_galvanization_load(session: AsyncSession, load_id: int, payload: GalvanizationLoadVersionRequest, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
-    load = await _get_galvanization_load(session, load_id, for_update=True)
+    load = await _lock_load_and_proposals(session, load_id)
     _ensure_load_version(load, payload.version)
     if load.status != "AGUARDANDO_LIBERACAO":
         raise ApiError(error_codes.GALVANIZATION_LOAD_INVALID_STATE, "Somente cargas aguardando liberacao podem ser enviadas.", status_code=409)
@@ -1053,12 +1054,10 @@ async def release_galvanization_load(session: AsyncSession, load_id: int, payloa
 
 
 async def register_galvanization_return(session: AsyncSession, load_id: int, payload: GalvanizationReturnRequest, actor: User, *, request_id: str | None) -> GalvanizationLoadDetail:
-    load = await _get_galvanization_load(session, load_id, for_update=True)
+    # As maes entram na trava: o retorno tambem faz a mae renascer.
+    load = await _lock_load_and_proposals(session, load_id)
     if await _request_event_exists(session, request_id, event_type="GALVANIZATION_RETURN_REGISTERED", load_id=load.id):
         return await get_galvanization_load_detail(session, load_id)
-    # O retorno tambem faz a mae renascer: trava as maes e rele a carga antes de calcular qualquer coisa.
-    await _lock_family_roots(session, [int(item.proposal_id) for item in load.items], key_share=True)
-    load = await _get_galvanization_load(session, load_id, for_update=True)
     _ensure_load_version(load, payload.version)
     if load.status not in GALVANIZATION_LOAD_RETURNABLE_STATUSES:
         raise ApiError(error_codes.GALVANIZATION_LOAD_INVALID_STATE, "Somente cargas enviadas ou com retorno parcial podem receber retorno.", status_code=409)
@@ -1685,10 +1684,17 @@ async def _locked_remanagement_participants(session: AsyncSession, proposal_ids:
     return by_id
 
 
+def _ensure_remanagement_destination(destination: Proposal) -> None:
+    """Mesma regra da tela, para os dois motores. Chamar depois da repeticao por operation_id/idempotency_key."""
+    if _proposal_is_completed(destination) or _status_value(destination.current_area) not in {"PRODUCAO", "GALVANIZACAO"}:
+        raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "O destino precisa estar em Producao ou Galvanizacao e nao pode estar concluido.", status_code=409)
+
+
 async def _evaluate_remanagement(session: AsyncSession, payload: ExpeditionRemanagementDeliveryRequest, source: Proposal, destination: Proposal):
     _ensure_proposal_not_cancelled(source)
     _ensure_proposal_not_cancelled(destination)
-    if not source.active or not destination.active or _proposal_is_completed(destination):
+    _ensure_remanagement_destination(destination)
+    if not source.active or not destination.active:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "Origem e destino precisam estar ativos e o destino ainda deve possuir necessidade.", status_code=409)
     _ensure_version(source.version, payload.source_version)
     _ensure_version(destination.version, payload.destination_version)
@@ -2580,6 +2586,7 @@ async def _load_compensation_snapshots(
     else:
         destination = await get_proposal(session, payload.destination_proposal_id)
     _ensure_proposal_not_cancelled(destination)
+    _ensure_remanagement_destination(destination)
     if not destination.active:
         raise ApiError(error_codes.EXPEDITION_REMANAGEMENT_INVALID, "A proposta destino nao esta mais ativa para remanejamento.", status_code=409)
     destination_items = {int(item.id): item for item in _active_items(destination)}
@@ -3193,6 +3200,7 @@ async def register_fiscal_batch(session: AsyncSession, payload: FiscalBatchReque
             records.append(record)
         # All validations complete before creating any invoice. PostgreSQL row
         # locks protect the saldo/version check from a concurrent commit.
+        await _lock_invoice_numbers(session, [row.invoice_number for row in payload.proposals])
         selections = []
         for record, request in zip(records, payload.proposals):
             await _ensure_fiscal_items_for_record(session, record)
@@ -3257,6 +3265,12 @@ async def register_fiscal_batch(session: AsyncSession, payload: FiscalBatchReque
             )
         await session.commit()
         return FiscalBatchResponse(operation_id=operation_id, status="confirmed", proposals=results)
+    except IntegrityError as exc:
+        await session.rollback()
+        if "uq_fiscal_invoices_number_series" not in str(exc):
+            raise
+        numbers = ", ".join(str(row.invoice_number) for row in payload.proposals)
+        raise ApiError(error_codes.FISCAL_INVOICE_DUPLICATED, f"A NF {numbers} ja existe para esta serie.", status_code=409)
     except Exception:
         await session.rollback()
         raise
@@ -3306,6 +3320,13 @@ async def cancel_fiscal_invoice_item(session: AsyncSession, invoice_item_id: int
     await session.commit()
     session.expire_all()
     return await get_fiscal_detail(session, record_id)
+
+
+async def _lock_invoice_numbers(session: AsyncSession, numbers) -> None:
+    """O indice unico ignora serie nula: a trava por numero serializa conferir e gravar ate o commit.
+    Ordem unica: registros fiscais primeiro, depois os numeros em ordem."""
+    for number in sorted(set(numbers)):
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=f"fiscal-nf:{number}"))
 
 
 async def _ensure_invoice_number_free(session: AsyncSession, invoice_number: str, series: str | None, *, except_invoice_id: int | None = None) -> None:
@@ -3425,6 +3446,7 @@ async def correct_fiscal_invoice(session: AsyncSession, invoice_id: int, payload
             raise ApiError(error_codes.FISCAL_INVOICE_WITHDRAWN, "A NF ja foi retirada pelo cliente e nao pode ser corrigida.", status_code=409)
         if not payload.items and any(item.active for item in record.items):
             raise ApiError(error_codes.FISCAL_INVOICE_CORRECTION_INVALID, "Selecione pelo menos um item fiscal.", status_code=409)
+        await _lock_invoice_numbers(session, [payload.invoice_number])
         await _ensure_invoice_number_free(session, payload.invoice_number, payload.series, except_invoice_id=invoice.id)
         previous = record.status_fiscal
         old_lines = [line for line in invoice.items if line.active]
@@ -3702,7 +3724,11 @@ def _selected_fiscal_items(record: FiscalRecord, payload_items) -> list[tuple[Fi
         if row.quantity is not None and row.quantity <= Decimal("0"):
             raise ApiError(error_codes.FISCAL_ITEM_INVALID, "A quantidade fiscal deve ser maior que zero.", status_code=409)
         qty = (row.quantity or pending_qty).quantize(Decimal("0.0001"))
-        weight = normalize_known_weight(row.weight if row.weight is not None else pending_weight)
+        weight = row.weight
+        if weight is None and pending_weight is not None:
+            # Emissao parcial sem peso leva a mesma proporcao do saldo; o saldo inteiro zeraria o peso pendente.
+            weight = (pending_weight * qty / pending_qty).quantize(Decimal("0.0001"))
+        weight = normalize_known_weight(weight)
         if qty <= Decimal("0"):
             raise ApiError(error_codes.FISCAL_ITEM_INVALID, "A quantidade fiscal deve ser maior que zero.", status_code=409)
         if qty > pending_qty:
@@ -4616,6 +4642,28 @@ async def _lock_proposal_row(session: AsyncSession, proposal_id: int) -> None:
     await _lock_parent_row(session, proposal_id)
     # FOR NO KEY UPDATE: nao trava os inserts de evento com FK que a Logistica faz (evita deadlock no cancelamento).
     await session.execute(select(Proposal.id).where(Proposal.id == proposal_id).with_for_update(key_share=True))
+
+
+async def _lock_proposals_of_items(session: AsyncSession, proposal_item_ids, proposal_ids=()) -> set[int]:
+    """Trava as propostas (raizes por id, depois as filhas por id) antes de itens e cargas."""
+    ids = set(proposal_ids)
+    if proposal_item_ids:
+        ids |= set((await session.execute(select(ProposalItem.proposal_id).where(ProposalItem.id.in_(list(proposal_item_ids))))).scalars())
+    if ids:
+        await _lock_family_roots(session, ids, key_share=True)
+        await session.execute(select(Proposal.id).where(Proposal.id.in_(sorted(ids))).order_by(Proposal.id).with_for_update(key_share=True))
+    return ids
+
+
+async def _lock_load_and_proposals(session: AsyncSession, load_id: int, *, new_item_ids=()) -> GalvanizationLoad:
+    """Ordem unica com o remanejamento: propostas primeiro, a carga depois."""
+    in_load = select(GalvanizationLoadItem.proposal_id).where(GalvanizationLoadItem.load_id == load_id, GalvanizationLoadItem.active.is_(True))
+    locked = await _lock_proposals_of_items(session, new_item_ids, (await session.execute(in_load)).scalars().all())
+    load = await _get_galvanization_load(session, load_id, for_update=True)
+    # Outra escrita pos mais uma proposta na carga enquanto se esperava: travar agora inverteria a ordem.
+    if any(item.active and int(item.proposal_id) not in locked for item in load.items):
+        raise ApiError(error_codes.GALVANIZATION_LOAD_VERSION_CONFLICT, "A carga mudou durante a operacao. Recarregue os dados.", status_code=409)
+    return load
 
 
 async def get_proposal(session: AsyncSession, proposal_id: int) -> Proposal:
@@ -6413,6 +6461,8 @@ async def _replace_galvanization_load_items(
     added_item_ids = new_item_ids - old_item_ids
     unchanged_item_ids = old_item_ids & new_item_ids
 
+    await _lock_proposals_of_items(session, new_item_ids, [int(item.proposal_id) for item in existing_items])
+
     # A mesma linha de ProposalItem e a unidade de saldo. O bloqueio ordenado faz
     # duas cargas concorrentes serializarem a revalidacao da disponibilidade.
     involved_item_ids = sorted(old_item_ids | new_item_ids)
@@ -6445,7 +6495,7 @@ async def _replace_galvanization_load_items(
                 .options(selectinload(Proposal.items))
                 .where(Proposal.id.in_(sorted(affected_proposal_ids)))
                 .order_by(Proposal.id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
         ).scalars().unique().all()

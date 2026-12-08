@@ -47,14 +47,14 @@ _CSS = "body{font-family:sans-serif;font-size:8px} h2{font-size:13px} th,td{bord
 _PDF_CELL_LIMIT = 500
 
 
-def _pdf_cell(value: object) -> str:
+def pdf_cell(value: object) -> str:
     text = _text(value)
     return text if len(text) <= _PDF_CELL_LIMIT else text[: _PDF_CELL_LIMIT - 3] + "..."
 
 
 def pdf_bytes(title: str, columns: Sequence[tuple[str, str]], rows: Iterable[Mapping[str, object]]) -> bytes:
     def line(tag: str, values: Iterable[object]) -> str:
-        return "<tr>" + "".join(f"<{tag}>{html.escape(_pdf_cell(value))}</{tag}>" for value in values) + "</tr>"
+        return "<tr>" + "".join(f"<{tag}>{html.escape(pdf_cell(value))}</{tag}>" for value in values) + "</tr>"
 
     rows = list(rows)
 
