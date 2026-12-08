@@ -9,6 +9,7 @@ from alembic import command
 from sqlalchemy import select, text
 
 from api.app.database.session import get_engine, get_sessionmaker
+from api.app.modules.auth.acoes import ACTIONS
 from api.app.modules.auth.bootstrap import sync_official_permissions
 from api.app.modules.auth.models import Permission, Role
 from api.app.modules.auth.permissions import OFFICIAL_PERMISSIONS
@@ -24,6 +25,12 @@ ROTAS = {
     "nomus": ("POST", "/api/v1/proposals/import/nomus", {"json": {"identifier": "CP05252"}}, (CREATE, IMPORT, NOMUS)),
     "lote": ("POST", "/api/v1/proposals/import/nomus/batch", {"json": {"identifiers": ["CP05252"]}}, (CREATE, IMPORT, NOMUS)),
 }
+
+
+class AcoesImportacaoTests(unittest.TestCase):
+    def test_importar_pdf_exige_cadastrar_e_editar(self):
+        acao = next(a for a in ACTIONS if a.key == "proposals.importar_pdf")
+        self.assertEqual(acao.requires, ("proposals.editar",))
 
 
 @unittest.skipUnless(_integration_enabled(), "PostgreSQL integration tests require APP_ENV=test and POSTGRES_TEST_DATABASE_URL.")
@@ -61,6 +68,14 @@ class PermissoesImportacaoTests(WarehouseApiTestCase):
         self.assertEqual(set(editado.json()["permissions"]), {CREATE} | NOVAS)
         sem = self._request("PATCH", url, json={"permission_codes": ["chat.view"]})
         self.assertEqual(set(sem.json()["permissions"]), {"chat.view"})
+
+    def test_lista_com_um_dos_dois_nao_recoloca_o_outro(self):
+        criado = self._request("POST", "/api/v1/users", json={"username": "um", "display_name": "um", "password": "Senha forte proposta 123", "permission_codes": [CREATE]})
+        url = f"/api/v1/users/{criado.json()['id']}"
+        for code in sorted(NOVAS):
+            with self.subTest(code=code):
+                resposta = self._request("PATCH", url, json={"permission_codes": [CREATE, code]})
+                self.assertEqual(set(resposta.json()["permissions"]), {CREATE, code})
 
     def test_migration_concede_a_quem_cria_proposta(self):
         command.downgrade(_alembic_config(), REVISAO_ANTERIOR)

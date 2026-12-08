@@ -297,8 +297,8 @@ async def _replace_managed_user_role(session: AsyncSession, user: User, permissi
     if EXPORT_VIEW_CODES.intersection(unique_codes):
         # o desktop nao conhece reports.export e regrava a lista inteira a cada edicao.
         unique_codes = sorted({*unique_codes, REPORTS_EXPORT})
-    if PROPOSALS_CREATE in unique_codes:
-        # mesmo motivo: quem cria proposta importa, e o desktop apagaria os dois codigos.
+    if PROPOSALS_CREATE in unique_codes and not {PROPOSALS_IMPORT, NOMUS_READ} & set(unique_codes):
+        # mesmo motivo; com um dos dois na lista, quem enviou conhece os codigos e a escolha vale.
         unique_codes = sorted({*unique_codes, PROPOSALS_IMPORT, NOMUS_READ})
     permissions = (
         await session.execute(select(Permission).where(Permission.code.in_(unique_codes), Permission.active.is_(True)))

@@ -59,7 +59,7 @@ ACTIONS: tuple[ActionDef, ...] = (
     _acao("proposals", "excluir", "Desativar propostas e remover itens", "Libera desativar propostas e remover itens delas.", p.PROPOSALS_DELETE, p.PROPOSAL_ITEMS_DELETE),
     ActionDef(
         key="proposals.importar_pdf", label="Importar proposta por PDF", description="Libera preparar o cadastro de uma proposta a partir do PDF.",
-        area="proposals", layer="action", tab=None, codes=(p.PROPOSALS_IMPORT,),
+        area="proposals", layer="action", tab=None, codes=(p.PROPOSALS_IMPORT,), requires=("proposals.editar",),
     ),
     ActionDef(
         key="proposals.importar_nomus", label="Importar do Nomus", description="Libera consultar o Nomus para preparar o cadastro de propostas.",
