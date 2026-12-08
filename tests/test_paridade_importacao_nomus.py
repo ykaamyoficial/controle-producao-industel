@@ -122,7 +122,10 @@ def test_lote_igual():
     async def configuracao(_session):
         from api.app.modules.nomus_integration.schemas import NomusSettingsOut
 
-        return NomusSettingsOut(enabled=True, base_url="https://nomus.falso", api_key_configured=True)
+        return NomusSettingsOut(
+            enabled=True, base_url="https://nomus.falso", api_key_configured=True,
+            masked_api_key=None, last_tested_at=None, last_test_status=None, last_test_message=None,
+        )
 
     async def chave(_session):
         return "chave-falsa"

@@ -90,11 +90,13 @@ class ImportadorSemBancoTests(unittest.TestCase):
         real = nomus_api_client.NomusApiClient
         with nomus_configurado(), \
                 patch.object(product_catalog_service, "NomusApiClient", lambda **k: real(transport=transporte, **k)), \
+                patch.object(logging.getLogger("product_catalog"), "disabled", False), \
                 self.assertLogs(level="DEBUG") as logs:
             resolvido = asyncio.run(
                 product_catalog_service.resolve_via_nomus_proposal(None, proposal_number="CP05252", codes=["1323"])
             )
         self.assertEqual(resolvido, {})
+        self.assertIn("tipo=ValueError", "\n".join(logs.output))
         self.assertNotIn(CHAVE, "\n".join(logs.output))
 
     def test_redirecionamento_para_outro_host_nao_leva_a_chave(self):
@@ -170,6 +172,7 @@ class NomusImportApiTests(WarehouseApiTestCase):
             transporte = TransporteQueVaza(erro)
             with self.subTest(erro=erro.__name__), nomus_configurado(), \
                     patch.object(nomus_service, "NomusApiClient", lambda **k: real(transport=transporte, **k)), \
+                    patch.object(logging.getLogger("nomus_integration"), "disabled", False), \
                     self.assertLogs(level=logging.DEBUG) as logs:
                 logging.getLogger("teste").debug("inicio")
                 resposta = self._request("POST", "/api/v1/proposals/import/nomus", json={"identifier": "CP05252"})

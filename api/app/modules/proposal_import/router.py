@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import threading
+import uuid
 from pathlib import Path, PureWindowsPath
 
 import anyio
@@ -17,7 +18,8 @@ from api.app.modules.auth.dependencies import require_permission
 from api.app.modules.auth.models import User
 from api.app.modules.auth.permissions import PROPOSALS_CREATE
 from api.app.modules.nomus_integration import service as nomus_integration_service
-from api.app.modules.nomus_integration.schemas import NomusImportRequest
+from api.app.modules.nomus_integration.lote import preparar_lote
+from api.app.modules.nomus_integration.schemas import NomusBatchRequest, NomusImportRequest
 from api.app.modules.product_catalog import service as product_catalog_service
 from api.app.modules.proposal_import.cadastro import preparar_cadastro
 from api.app.modules.proposal_import.legacy_pdf_parser import parse_nomus_pdf as parse_nomus_pdf_antigo
@@ -111,6 +113,15 @@ async def import_proposal_from_nomus(
     content = result.to_dict()
     content.update(preparar_cadastro(content, origem="NOMUS_API"))
     return JSONResponse(content=content)
+
+
+@router.post("/proposals/import/nomus/batch")
+async def import_proposals_from_nomus_batch(
+    payload: NomusBatchRequest,
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+) -> dict:
+    return await preparar_lote(session, payload.identifiers, batch_id=uuid.uuid4().hex[:12])
 
 
 @router.get("/proposals/import/status")

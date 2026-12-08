@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class NomusSettingsOut(BaseModel):
@@ -26,6 +27,12 @@ class NomusApiKeyIn(BaseModel):
 
 class NomusImportRequest(BaseModel):
     identifier: str = Field(min_length=1, max_length=120)
+
+
+class NomusBatchRequest(BaseModel):
+    identifiers: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\r\n]+$")]
+    ] = Field(min_length=1, max_length=20)
 
 
 class NomusConnectionTestOut(BaseModel):
