@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import tempfile
 import threading
 import uuid
@@ -8,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 
 import anyio
 import fitz
+import pdfplumber
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,10 +65,17 @@ def preparar_pdf(path: Path, nome_arquivo: str) -> dict:
 def _recusar_pdf_grande(path: Path) -> None:
     try:
         # Pelos bytes: aberto pelo caminho, um arquivo recusado fica preso no Windows.
-        with fitz.open(stream=path.read_bytes(), filetype="pdf") as documento:
+        conteudo = path.read_bytes()
+        with fitz.open(stream=conteudo, filetype="pdf") as documento:
             paginas = documento.page_count
     except Exception as exc:
         raise ValueError("Nao foi possivel ler o PDF informado.") from exc
+    # O PyMuPDF confia no /Count declarado; o pdfplumber, que faz a leitura pesada, percorre as paginas reais.
+    try:
+        with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
+            paginas = max(paginas, len(pdf.pages))
+    except Exception:
+        pass  # o que o pdfplumber nao abre ele tambem nao le
     if paginas > _MAX_PAGINAS_PDF:
         raise ValueError(f"O PDF tem {paginas} páginas; o limite da importação é {_MAX_PAGINAS_PDF}.")
 

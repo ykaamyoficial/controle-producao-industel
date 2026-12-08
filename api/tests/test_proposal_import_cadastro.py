@@ -208,6 +208,17 @@ def test_pdf_com_paginas_demais_e_recusado_antes_dos_leitores(tmp_path):
         _preparar_arquivo(tmp_path, _bytes_pdf(paginas=31))
 
 
+def test_pdf_que_declara_menos_paginas_tambem_e_recusado(tmp_path):
+    forjado = _bytes_pdf(paginas=50).replace(b"/Count 50", b"/Count 1 ")
+    with fitz.open(stream=forjado, filetype="pdf") as documento:
+        assert documento.page_count == 1
+
+    with patch.object(router, "import_nomus_pdf", side_effect=AssertionError("leu")), \
+            patch.object(router, "parse_nomus_pdf_antigo", side_effect=AssertionError("leu")), \
+            pytest.raises(ValueError, match="50 páginas; o limite da importação é 30"):
+        _preparar_arquivo(tmp_path, forjado)
+
+
 def test_pdf_no_limite_de_paginas_e_lido(tmp_path):
     assert _preparar_arquivo(tmp_path, _bytes_pdf(paginas=30))["cadastro"]["proposal_number"] == "CP05228"
 
