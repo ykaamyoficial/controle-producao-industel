@@ -153,3 +153,27 @@ Segredo com 32 caracteres ou mais e diferente de `ALMOX_INTEGRATION_SECRET`:
    atualizado, mas o lado ainda não atualizado recusa o novo: nesse intervalo login e revogação falham (o login
    responde 503 e a revogação é repetida sozinha).
 3. Depois de conferir um login e uma revogação, esvaziar `_PREVIOUS` e recriar de novo.
+
+## Porta de entrada pelo Almox+ (gateway)
+
+`Navegador -> Next (/api/*) -> FastAPI do Almox+ -> rede interna, token de serviço -> API da produção`. A
+produção continua validando o corpo e cobrando as permissões. Não há proxy genérico: só passam as rotas da tabela
+`backend/app/core/producao_rotas.py` do Almox+ (liberar uma rota nova é uma linha lá), em
+`/api/v1/producao/api/<caminho da produção sem /api/v1>`. Fora dela: 404 ou 405. As rotas de serviço
+(`/integrations/almox/*`) e `/notifications/devices` ficam fora.
+
+| No Almox+ | Para quê |
+|---|---|
+| `GET /api/v1/producao/sessao` | sempre 200: vínculo, produção disponível, usuário e permissões |
+| `/api/v1/producao/api/...` | repasse em nome do usuário ligado (o vínculo é lido a cada pedido) |
+| `WS /api/v1/producao/ws/{chat,sync}` | tempo real; primeira mensagem `{"type":"auth","token":...}`; `CORS_ORIGINS` precisa conter a origem |
+| `/api/v1/access/producao/...` e `/api/v1/access/users/{id}/producao/...` | usuários, vínculos, perfis e ações na tela de Acessos |
+
+Rotas novas na produção para isso: `GET /api/v1/permissions/actions` (catálogo de ações) e
+`PUT /api/v1/roles/{id}/permissions` (substitui o conjunto de permissões do perfil).
+
+Erros: 401 da produção nunca chega ao navegador; sem vínculo 403 `PRODUCAO_SEM_VINCULO`; fora do ar 503
+`PRODUCAO_INDISPONIVEL`; sem resposta 504 `PRODUCAO_SEM_RESPOSTA` (em escrita já enviada: "resultado
+desconhecido"). Conexão 3 s, leitura e escrita 25 s, rotas longas e upload 120 s; só `GET` é repetido, uma vez.
+Upload até 100000000 bytes (`PRODUCAO_MAX_UPLOAD_BYTES` no Almox+); no Next, `proxyTimeout` 130000 ms e
+`middlewareClientMaxBodySize` 110000000. Fechamento: `FASE_PORTA_ALMOX.md`.
