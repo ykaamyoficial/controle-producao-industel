@@ -2977,10 +2977,10 @@ class ProposalsIntegrationTests(unittest.TestCase):
         self.assertEqual([a for a in body["anomalies"] if a["severity"] == "ERROR"], [])
         return body["items"][0]
 
-    def _remanagement_pair(self, headers, destination_number, source_number):
+    def _remanagement_pair(self, headers, destination_number, source_number, extra_destination_items=()):
         destination = self.client.post(
             "/api/v1/proposals",
-            json=_proposal_payload(destination_number, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False)]),
+            json=_proposal_payload(destination_number, [_item_payload("1", product_code="300.23", quantity="10.0000", requires_galvanization=False), *extra_destination_items]),
             headers=headers,
         ).json()
         destination = self._release_to_production(destination, headers)
@@ -3050,7 +3050,8 @@ class ProposalsIntegrationTests(unittest.TestCase):
 
     def test_remanagement_confirm_rejects_a_destination_without_pieces_in_flight(self):
         headers = self._headers()
-        destination, source, payload = self._remanagement_pair(headers, "CP03295", "CP03296")
+        # O segundo item mantem o destino em Producao: a recusa abaixo tem de ser pela falta de pecas, nao pela area.
+        destination, source, payload = self._remanagement_pair(headers, "CP03295", "CP03296", [_item_payload("2", product_code="999.99", requires_galvanization=False)])
         # Primeiro remanejamento leva as 10 pecas em andamento do destino...
         first = self.client.post("/api/v1/shipping/remanagements/confirm", json={**payload, "operation_id": "stage-swap-op-0003"}, headers=headers)
         self.assertEqual(first.status_code, 201, first.text)
@@ -3064,6 +3065,7 @@ class ProposalsIntegrationTests(unittest.TestCase):
         }
         response = self.client.post("/api/v1/shipping/remanagements/confirm", json=retry, headers=headers)
         self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["error"].get("details", {}).get("code"), "ALLOCATION_EXCEEDS_REQUEST", response.text)
         self.assertEqual(self.client.get(f"/api/v1/shipping/remanagements?proposal_id={second_source['id']}", headers=headers).json()["total"], 0)
 
     def test_remanagement_confirm_rejects_incompatible_plan_and_persists_nothing(self):
