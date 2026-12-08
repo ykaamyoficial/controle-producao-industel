@@ -57,6 +57,14 @@ ACTIONS: tuple[ActionDef, ...] = (
     _acao("proposals", "status", "Mudar o status", "Libera mudar o status de uma proposta.", p.PROPOSALS_CHANGE_STATUS),
     _acao("proposals", "cancelar", "Cancelar propostas", "Libera cancelar propostas.", p.PROPOSALS_CANCEL),
     _acao("proposals", "excluir", "Desativar propostas e remover itens", "Libera desativar propostas e remover itens delas.", p.PROPOSALS_DELETE, p.PROPOSAL_ITEMS_DELETE),
+    ActionDef(
+        key="proposals.importar_pdf", label="Importar proposta por PDF", description="Libera preparar o cadastro de uma proposta a partir do PDF.",
+        area="proposals", layer="action", tab=None, codes=(p.PROPOSALS_IMPORT,), requires=("proposals.editar",),
+    ),
+    ActionDef(
+        key="proposals.importar_nomus", label="Importar do Nomus", description="Libera consultar o Nomus para preparar o cadastro de propostas.",
+        area="proposals", layer="action", tab=None, codes=(p.NOMUS_READ,), requires=("proposals.importar_pdf",),
+    ),
     _ver("production", "Ver a produção", "Libera consultar o andamento da produção.", p.PRODUCTION_VIEW),
     _acao("production", "editar", "Registrar produção", "Libera registrar o que foi produzido.", p.PRODUCTION_UPDATE),
     _ver("galvanization", "Ver a galvanização", "Libera consultar o andamento da galvanização.", p.GALVANIZATION_VIEW),
