@@ -519,7 +519,9 @@ class OfficialProposalApiStorage:
                 if confirm_inspection_logistics:
                     payload["confirm_inspection_logistics"] = True
                 updated = proposals.update_proposal(token, process_id, payload)
-                self._sync_items(proposals, token, process_id, data.get("itens") or [], current.get("items") or [])
+                # Sem "itens" (tabela travada ou parcial) nada muda; so lista explicita remove.
+                if "itens" in data:
+                    self._sync_items(proposals, token, process_id, data["itens"], current.get("items") or [])
                 return int(updated["id"])
             created = proposals.create_proposal(token, _proposal_create_payload(data, import_metadata))
             return int(created["id"])
