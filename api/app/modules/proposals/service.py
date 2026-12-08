@@ -293,6 +293,7 @@ def item_summary(row: ProposalItem) -> ProposalItemSummary:
     lock_reason = _flow_lock_reason(row)
     return ProposalItemSummary(
         id=row.id,
+        proposal_id=row.proposal_id,
         legacy_id=row.legacy_id,
         item_number=row.item_number,
         product_code=row.product_code,
@@ -5889,6 +5890,23 @@ async def create_item(session: AsyncSession, proposal_id: int, payload: Proposal
     return await get_item(session, item.id)
 
 
+_DESKTOP_REASON_CODES = {"pronta_entrega", "comprado_terceiro", "terceirizado", "outro"}
+
+
+def _is_form_echo(item: ProposalItem, key: str, value) -> bool:
+    """O desktop reenvia o item inteiro a cada "Editar": o que so mudou de forma no formulario nao e alteracao."""
+    stored = getattr(item, key)
+    if key == "unit":
+        return value == "un"  # texto fixo do desktop; o formulario nao tem unidade
+    if key == "non_production_reason" and value is None:
+        return stored not in _DESKTOP_REASON_CODES  # motivo fora da lista aparece como "-"
+    if key == "product_code" and value == "-" and not stored:
+        return True  # celula de codigo vazio
+    if key in ("item_number", "product_code", "description", "non_production_reason", "notes"):
+        return (value or "").strip() == (stored or "").strip()
+    return value == stored
+
+
 async def update_item(session: AsyncSession, item_id: int, payload: ProposalItemUpdate, actor: User, *, request_id: str | None) -> ProposalItemDetail:
     item = await _get_item_model(session, item_id)
     proposal = await get_proposal(session, item.proposal_id)
@@ -5898,18 +5916,20 @@ async def update_item(session: AsyncSession, item_id: int, payload: ProposalItem
     changed: list[str] = []
     data = payload.model_dump(exclude_unset=True)
     data.pop("version", None)
-    field_map = {"produce_internally": "produce_internally", "requires_galvanization": "requires_galvanization"}
-    explicit_weight_change = "unit_weight" in data
-    code_changed = "product_code" in data and data["product_code"] != item.product_code
     data.pop("total_weight", None)  # peso total sempre recalculado deterministicamente, nunca aceito direto do cliente
-    weight_field = data.pop("unit_weight", None) if explicit_weight_change else None
+    weight_sent = "unit_weight" in data
+    weight_field = data.pop("unit_weight", None)
+    for key in ("produce_internally", "requires_galvanization"):
+        if key in data:
+            data[key] = _flag_value(data[key])
+    data = {key: value for key, value in data.items() if not _is_form_echo(item, key, value)}
+    code_changed = "product_code" in data
+    # O mesmo peso de volta nao vira MANUAL (perderia a origem catalogo/Nomus); com codigo novo, vale o digitado.
+    explicit_weight_change = weight_sent and (code_changed or normalize_known_weight(weight_field) != normalize_known_weight(item.unit_weight))
 
-    for key, value in list(data.items()):
-        if key in field_map:
-            value = _flag_value(value)
-        if getattr(item, key) != value:
-            setattr(item, key, value)
-            changed.append(key)
+    for key, value in data.items():
+        setattr(item, key, value)
+        changed.append(key)
 
     quantity = data.get("quantity", item.quantity)
     if explicit_weight_change:
@@ -5943,7 +5963,8 @@ async def update_item(session: AsyncSession, item_id: int, payload: ProposalItem
             changed.append("total_weight")
 
     if changed:
-        item.flow_defined = item.produce_internally != "INDEFINIDO" or item.requires_galvanization != "INDEFINIDO"
+        if {"produce_internally", "requires_galvanization"} & set(changed):
+            item.flow_defined = item.produce_internally != "INDEFINIDO" or item.requires_galvanization != "INDEFINIDO"
         _touch(item, actor)
         _touch(proposal, actor)
         await _record_event(session, proposal, "PROPOSAL_ITEM_UPDATED", actor, item_id=item.id, request_id=request_id, metadata={"fields": changed, "version": item.version})
@@ -6795,7 +6816,7 @@ def _galvanization_load_search_text(load: GalvanizationLoad) -> str:
 
 async def get_item(session: AsyncSession, item_id: int) -> ProposalItemDetail:
     item = await _get_item_model(session, item_id)
-    return ProposalItemDetail(**item_summary(item).model_dump(), proposal_id=item.proposal_id, legacy_current_process_id=item.legacy_current_process_id, delivered_at=item.delivered_at, legacy_updated_at=item.legacy_updated_at)
+    return ProposalItemDetail(**item_summary(item).model_dump(), legacy_current_process_id=item.legacy_current_process_id, delivered_at=item.delivered_at, legacy_updated_at=item.legacy_updated_at)
 
 
 async def _get_item_model(session: AsyncSession, item_id: int) -> ProposalItem:
