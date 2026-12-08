@@ -4,7 +4,8 @@
 
 A tela mostra so totais. O relatorio tem dados de cliente e por isso fica fora de qualquer repositorio.
 Nomus: o lado desktop usa a chave configurada neste computador; o lado servidor e a API de dev, que usa a
-propria chave. O Nomus so recebe GET e nada e gravado. Saida 0 so sem diferenca e sem erro.
+propria chave. O Nomus so recebe GET e nada e gravado. Saida 0 so sem diferenca, sem erro e com ao menos um igual
+em PDFs e em numeros.
 """
 from __future__ import annotations
 
@@ -31,10 +32,20 @@ from app.services.nomus_api_config import NomusApiConfigStore  # noqa: E402
 from tests.paridade_importacao import cadastro_do_desktop, cadastro_nomus_do_desktop, diferencas  # noqa: E402
 
 IGUAL, DIFERENTE, RECUSADO, ERRO = "iguais", "diferentes", "recusados pelos dois", "erros"
+# A API usa o mesmo codigo para recusa e para chave, 429, timeout e 5xx: so estas mensagens sao recusa da proposta.
+RECUSAS = (
+    "Nenhuma proposta Nomus encontrada",
+    "Mais de um pedido Nomus",
+    "O pedido retornado nao corresponde",
+    "O pedido Nomus nao retornou itens",
+)
 
 
 def cliente_do_desktop():
-    return NomusApiClient(config_store=NomusApiConfigStore())
+    store = NomusApiConfigStore()
+    # Do codigo-fonte nao sao os arquivos do desktop instalado: confira antes de aprovar o portao.
+    print(f"Nomus do desktop: configuracao em {store.config_path}; chave em {store.secret_path}")
+    return NomusApiClient(config_store=store)
 
 
 class _Vigia:
@@ -87,8 +98,7 @@ def abrir_api(url: str):
             return dados["cadastro"], ""
         erro = dados.get("error") or {}
         motivo = str(erro.get("message") or "")
-        # "Nao foi possivel..." e falha de conexao com o Nomus, nao recusa da proposta.
-        if erro.get("code") == "PROPOSAL_IMPORT_NOMUS_FAILED" and not motivo.startswith("Nao foi possivel"):
+        if erro.get("code") == "PROPOSAL_IMPORT_NOMUS_FAILED" and motivo.startswith(RECUSAS):
             return None, motivo
         raise RuntimeError(f"HTTP {status}: {motivo}")
 
@@ -174,8 +184,9 @@ def main(argv: list[str] | None = None) -> int:
                 for nome, situacao, achadas in resultados if situacao != IGUAL]
     saida.write_text("\n".join([*resumo, *detalhes]) + "\n", encoding="utf-8")
     print("\n".join(resumo))
-    # Nada igual (pasta vazia, tudo recusado) nao prova paridade.
-    return 0 if totais[IGUAL] and not totais[DIFERENTE] and not totais[ERRO] else 1
+    # Cada fonte (PDF e numero) precisa de ao menos um igual: pasta vazia ou tudo recusado nao prova paridade.
+    comparou = all(any(r[1] == IGUAL and r[0].startswith(fonte) for r in resultados) for fonte in ("PDF ", "Numero "))
+    return 0 if comparou and not totais[DIFERENTE] and not totais[ERRO] else 1
 
 
 if __name__ == "__main__":
