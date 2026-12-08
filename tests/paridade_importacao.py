@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -16,6 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.services.api_proposal_storage import _proposal_create_payload
+from app.services.nomus_api_importer import NomusApiImporter
+from app.ui.nomus_api_import_dialog import NomusApiImportDialog
 from app.ui.process_form_dialog import ProcessFormDialog
 from app.ui.proposal_import_dialog import ProposalImportDialog
 
@@ -86,3 +89,42 @@ def _igual(chave: str, a: Any, b: Any) -> bool:
         except InvalidOperation:
             return False
     return False
+
+
+class NomusFalso:
+    """Responde por `{(endpoint, pagina): payload}` (pagina None na consulta por ID); o resto vem vazio."""
+
+    def __init__(self, respostas: dict):
+        self.respostas = respostas
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def get(self, endpoint, params=None):
+        self.calls.append((endpoint, params))
+        return self.respostas.get((endpoint, (params or {}).get("pagina")), [])
+
+
+def pagina(propostas: list[dict]) -> list[dict]:
+    """Pagina cheia (50 registros) como a do Nomus: completa com pedidos que nunca casam com a busca."""
+    enchimento = [{"id": 900000 + indice, "proposta": f"ZZ {indice + 1:05d}"} for indice in range(50 - len(propostas))]
+    return [*propostas, *enchimento]
+
+
+def cadastro_nomus_do_desktop(cliente: NomusFalso, identificador: str) -> dict | None:
+    configuracao = SimpleNamespace(
+        load_settings=lambda: SimpleNamespace(enabled=True, base_url="https://nomus.falso", api_key_configured=True)
+    )
+
+    def abrir():
+        consulta = NomusApiImportDialog(
+            None, config_store=configuracao, importer_factory=lambda: NomusApiImporter(cliente), synchronous=True,
+            initial_identifier=identificador,
+        )
+        consulta.start_lookup()
+        if not consulta.preview_payload:
+            return None
+        return ProposalImportDialog(
+            None, initial_data=consulta.preview_payload, standard_result=consulta.standard_result,
+            source_label="Origem dos dados", allow_pdf_selection=False,
+        )
+
+    return _salvar_pelo_formulario(abrir)
