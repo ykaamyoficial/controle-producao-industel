@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path, PureWindowsPath
 
 import anyio
+import fitz
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,13 +22,15 @@ from api.app.modules.nomus_integration import service as nomus_integration_servi
 from api.app.modules.nomus_integration.lote import preparar_lote
 from api.app.modules.nomus_integration.schemas import NomusBatchRequest, NomusImportRequest
 from api.app.modules.product_catalog import service as product_catalog_service
-from api.app.modules.proposal_import.cadastro import preparar_cadastro
+from api.app.modules.proposal_import.cadastro import mascarar_valores, preparar_cadastro
 from api.app.modules.proposal_import.legacy_pdf_parser import parse_nomus_pdf as parse_nomus_pdf_antigo
 from api.app.modules.proposal_import.pipeline import import_nomus_pdf
 
 router = APIRouter(tags=["proposal_import"])
 
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+# Contar paginas e barato; ler cada uma nao (50 paginas: 20 s e 470 MB).
+_MAX_PAGINAS_PDF = 30
 # O PyMuPDF nao suporta uso por varias threads ao mesmo tempo: um PDF por vez.
 _TRAVA_PDF = threading.Lock()
 _AVISO_LEITOR_ANTIGO = (
@@ -39,6 +42,7 @@ _AVISO_LEITOR_ANTIGO = (
 def preparar_pdf(path: Path, nome_arquivo: str) -> dict:
     """Leitura do PDF mais o cadastro pronto. `ValueError` quando nenhum leitor entende o arquivo."""
     with _TRAVA_PDF:
+        _recusar_pdf_grande(path)
         try:
             payload = import_nomus_pdf(path).to_dict()
         except Exception:
@@ -53,7 +57,18 @@ def preparar_pdf(path: Path, nome_arquivo: str) -> dict:
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
         )
     )
-    return payload
+    return mascarar_valores(payload)
+
+
+def _recusar_pdf_grande(path: Path) -> None:
+    try:
+        # Pelos bytes: aberto pelo caminho, um arquivo recusado fica preso no Windows.
+        with fitz.open(stream=path.read_bytes(), filetype="pdf") as documento:
+            paginas = documento.page_count
+    except Exception as exc:
+        raise ValueError("Nao foi possivel ler o PDF informado.") from exc
+    if paginas > _MAX_PAGINAS_PDF:
+        raise ValueError(f"O PDF tem {paginas} páginas; o limite da importação é {_MAX_PAGINAS_PDF}.")
 
 
 @router.post("/proposals/import/pdf")
@@ -65,7 +80,7 @@ async def import_proposal_pdf(
     if not (file.filename or "").lower().endswith(".pdf"):
         raise ApiError(error_codes.PROPOSAL_IMPORT_PDF_INVALID, "Envie um arquivo PDF.", status_code=422)
 
-    content = await file.read()
+    content = await file.read(_MAX_UPLOAD_BYTES + 1)
     if not content:
         raise ApiError(error_codes.PROPOSAL_IMPORT_PDF_INVALID, "Arquivo PDF vazio.", status_code=422)
     if len(content) > _MAX_UPLOAD_BYTES:
@@ -112,7 +127,7 @@ async def import_proposal_from_nomus(
     result = await nomus_integration_service.fetch_proposal_from_nomus(session, payload.identifier)
     content = result.to_dict()
     content.update(preparar_cadastro(content, origem="NOMUS_API"))
-    return JSONResponse(content=content)
+    return JSONResponse(content=mascarar_valores(content))
 
 
 @router.post("/proposals/import/nomus/batch")

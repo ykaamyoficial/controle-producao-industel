@@ -90,6 +90,20 @@ def test_paridade_pdf(caso, tmp_path):
         assert api["cadastro"]["items"][0]["quantity"] == "1800.0000"
 
 
+@pytest.mark.parametrize(
+    ("lida", "no_desktop", "na_api"),
+    [("2,5", "2.0000", "2.5000"), ("1.234,5", "1234.0000", "1234.5000"), ("0,5", "1.0000", "0.5000")],
+)
+def test_quantidade_fracionada_difere_de_proposito(lida, no_desktop, na_api, tmp_path):
+    """O leitor do desktop corta a fracao (e troca 0 por 1). A API mantem o valor do PDF."""
+    from api.app.modules.proposal_import.router import preparar_pdf
+
+    pdf = criar_pdf(tmp_path, _proposta(_item("001", "SUPORTE TESTE", lida)))
+
+    assert cadastro_do_desktop(pdf)["items"][0]["quantity"] == no_desktop
+    assert preparar_pdf(pdf, pdf.name)["cadastro"]["items"][0]["quantity"] == na_api
+
+
 def test_apoio_detecta_diferenca():
     assert diferencas({"items": [{"quantity": "1800"}]}, {"items": [{"quantity": "1.8"}]}) == [
         "items[0].quantity: '1800' != '1.8'"

@@ -9,6 +9,8 @@ from typing import Any
 
 import pdfplumber
 
+from api.app.modules.proposal_import.pipeline.nomus_rule_parser import _parse_quantity
+
 
 class NomusPdfParserError(ValueError):
     """Raised when a PDF cannot be safely recognized as a Nomus proposal."""
@@ -61,7 +63,7 @@ class NomusProposal:
                 {
                     "item_number": item.item_number,
                     "description": item.description,
-                    "quantity": item.quantity,
+                    "quantity": item.quantity if isinstance(item.quantity, int) else str(item.quantity),
                     "weight_kg": item.weight_kg,
                     "weight_needs_confirmation": item.weight_needs_confirmation,
                 }
@@ -79,7 +81,7 @@ _DEADLINE_RE = re.compile(r"\b\d+\s+DIAS?\b", re.IGNORECASE)
 _PRODUCT_CODE_RE = re.compile(r"^\d{3}\.\d{3}\s*-\s*", re.IGNORECASE)
 _ITEM_ROW_RE = re.compile(
     r"^(?P<number>\d{3})\s+\S+\s+(?P<description>.*?)\s+"
-    r"(?P<ncm>\d{8})\s+(?P<quantity>\d+)\s+.*$",
+    r"(?P<ncm>\d{8})\s+(?P<quantity>\d+(?:[.,]\d+)*)\s+.*$",
     re.IGNORECASE,
 )
 _WEIGHT_RE = re.compile(
@@ -227,7 +229,7 @@ def _extract_items(lines: list[str]) -> list[NomusItem]:
             NomusItem(
                 item_number=int(item_match.group("number")),
                 description=_remove_explicit_weight(full_description),
-                quantity=int(item_match.group("quantity")),
+                quantity=_parse_quantity(item_match.group("quantity")),
                 weight_kg=weight,
                 weight_needs_confirmation=weight is None,
             )

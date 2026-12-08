@@ -23,6 +23,18 @@ _TERMOS_COMERCIAIS = (
     "PAGAMENTO", "DESCONTO",
 )
 _CASAS = Decimal("0.0001")
+_DINHEIRO = re.compile(r"R\$\s*\d+(?:[.,]\d+)*", re.IGNORECASE)
+
+
+def mascarar_valores(valor: Any) -> Any:
+    """Ponto unico: troca "R$ 1.234,56" por "[valor]" em qualquer texto. Numero sem R$ fica como veio."""
+    if isinstance(valor, str):
+        return _DINHEIRO.sub("[valor]", valor)
+    if isinstance(valor, dict):
+        return {chave: mascarar_valores(item) for chave, item in valor.items()}
+    if isinstance(valor, list):
+        return [mascarar_valores(item) for item in valor]
+    return valor
 
 
 def preparar_cadastro(
@@ -123,12 +135,14 @@ def preparar_cadastro(
         avisos.append(f"Prazo '{prazo_pendente}' nao foi transferido porque ainda precisa de confirmacao.")
     if sem_peso:
         avisos.append(f"{sem_peso} item(ns) permanecem sem peso; isso nao impede o cadastro nem a movimentacao.")
-    return {
-        "cadastro": cadastro,
-        "pendencias": pendencias,
-        "avisos": list(dict.fromkeys(aviso for aviso in avisos if aviso)),
-        "prazo_pendente": prazo_pendente,
-    }
+    return mascarar_valores(
+        {
+            "cadastro": cadastro,
+            "pendencias": pendencias,
+            "avisos": list(dict.fromkeys(aviso for aviso in avisos if aviso)),
+            "prazo_pendente": prazo_pendente,
+        }
+    )
 
 
 def _metadados(resultado, *, origem, nome_arquivo, sha256, batch_id, prazo_pendente, sem_peso) -> dict:
