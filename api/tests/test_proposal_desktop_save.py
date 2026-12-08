@@ -6,42 +6,29 @@ import asyncio
 import os
 import unittest
 from types import SimpleNamespace
+from functools import partial
 from unittest.mock import patch
 
+import httpx
 from sqlalchemy import text
 
 from api.app.database.session import get_sessionmaker
 from api.tests import test_proposals_integration as base
+from app.integrations.api.client import DesktopApiClient
+from app.integrations.api.config import DesktopApiSettings
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-class _DesktopClient:
-    """O transporte do ProposalsApiClient apontado para o TestClient."""
+def _desktop_client(test_client):
+    """O DesktopApiClient real (inclusive o tratamento de erro) apontado para o TestClient."""
 
-    def __init__(self, test_client):
-        self.http = test_client
+    def forward(request):
+        response = test_client.request(request.method, request.url.raw_path.decode(), content=request.content, headers=dict(request.headers))
+        return httpx.Response(response.status_code, content=response.content, headers={"content-type": "application/json"})
 
-    def request(self, method, path, *, json_payload=None, access_token=None, retries=0):
-        response = self.http.request(method, path, json=json_payload, headers={"Authorization": f"Bearer {access_token}"})
-        if response.status_code >= 400:
-            raise AssertionError(f"{method} {path}: {response.status_code} {response.text}")
-        return SimpleNamespace(data=response.json() if response.content else None)
-
-    def get(self, path, **kwargs):
-        return self.request("GET", path, **kwargs)
-
-    def post(self, path, **kwargs):
-        return self.request("POST", path, **kwargs)
-
-    def patch(self, path, **kwargs):
-        return self.request("PATCH", path, **kwargs)
-
-    def delete(self, path, **kwargs):
-        return self.request("DELETE", path, **kwargs)
-
-    def close(self):
-        pass
+    settings = DesktopApiSettings(enabled=True, base_url="http://127.0.0.1:9", connect_timeout=5, read_timeout=60)
+    return DesktopApiClient(settings, transport=httpx.MockTransport(forward))
 
 
 @unittest.skipUnless(base._integration_enabled(), "PostgreSQL integration tests require APP_ENV=test and POSTGRES_TEST_DATABASE_URL.")
@@ -96,25 +83,30 @@ class DesktopSaveProposalTests(unittest.TestCase):
             self._sql(update.format(assignment), id=proposal["id"], n=item_number)
         return headers, proposal["id"]
 
-    def _edit_in_desktop(self, headers, proposal_id, edit):
+    def _edit_in_desktop(self, headers, proposal_id, edit, *, locked=False):
         from PySide6.QtWidgets import QApplication
 
         from app.integrations.api.proposals_client import ProposalsApiClient
         from app.services.api_proposal_storage import OfficialProposalApiStorage
+        from app.services.backend_adapter import BackendService
         from app.ui.process_form_dialog import ProcessFormDialog
 
         QApplication.instance() or QApplication([])
-        client = _DesktopClient(self.client)
         token = headers["Authorization"].removeprefix("Bearer ")
         storage = OfficialProposalApiStorage(config_store=SimpleNamespace(), token_store=SimpleNamespace())
-        storage._client = lambda: (client, ProposalsApiClient(client), token)
-        service = SimpleNamespace(get_process_dict=storage.get_process, proposal_items=storage.proposal_items, save_process=storage.save_process)
+        def open_client():  # o storage fecha o cliente a cada operacao
+            client = _desktop_client(self.client)
+            return client, ProposalsApiClient(client), token
+
+        storage._client = open_client
+        backend = SimpleNamespace(user=True, official_proposal_storage=storage, _api_app_error=partial(BackendService._api_app_error, None))
+        service = SimpleNamespace(get_process_dict=storage.get_process, proposal_items=storage.proposal_items, save_process=partial(BackendService.save_process, backend))
         with patch("app.ui.process_form_dialog.QMessageBox") as box:
             dialog = ProcessFormDialog(service, proposal_id)
-            self.assertTrue(dialog.items_table.isEnabled(), "tabela de itens travada")
+            self.assertEqual(dialog.items_table.isEnabled(), not locked)
             edit(dialog)
             dialog.save()
-        self.assertEqual(box.warning.call_args_list, [])
+        return [call.args[2] for call in box.warning.call_args_list]
 
     def test_lista_de_itens_informa_a_proposta(self):
         headers, proposal_id = self._proposal("CP 9700")
@@ -124,7 +116,8 @@ class DesktopSaveProposalTests(unittest.TestCase):
     def test_mudar_so_o_cliente_nao_toca_nos_itens(self):
         headers, proposal_id = self._proposal("CP 9701")
         before = self._rows(proposal_id)
-        self._edit_in_desktop(headers, proposal_id, lambda dialog: dialog.fields["cliente"].setText("Cliente novo"))
+        warnings = self._edit_in_desktop(headers, proposal_id, lambda dialog: dialog.fields["cliente"].setText("Cliente novo"))
+        self.assertEqual(warnings, [])
         self.assertEqual(self.client.get(f"/api/v1/proposals/{proposal_id}", headers=headers).json()["customer_name"], "Cliente novo")
         self.maxDiff = None
         self.assertEqual(self._rows(proposal_id), before)
@@ -141,13 +134,34 @@ class DesktopSaveProposalTests(unittest.TestCase):
             table.cellWidget(3, 6).setCurrentIndex(0)  # limpa um motivo que a tela mostrava
             table.removeRow(4)
 
-        self._edit_in_desktop(headers, proposal_id, edit)
+        self.assertEqual(self._edit_in_desktop(headers, proposal_id, edit), [])
         first, second, third, fourth, fifth = self._rows(proposal_id)
         self.assertEqual((first["total_weight"], first["weight_source"], first["unit"]), (5, "CATALOGO", "UN"))
         self.assertEqual((second["quantity"], second["total_weight"], second["unit"]), (5, None, "KG"))
         self.assertEqual((third["unit_weight"], third["total_weight"], third["weight_source"], third["product_code"]), (3, 4.5, "MANUAL", None))
         self.assertEqual((fourth["product_code"], fourth["unit_weight"], fourth["weight_source"], fourth["non_production_reason"]), ("NOVO-4", 2, "MANUAL", None))
         self.assertFalse(fifth["active"])
+
+    def test_proposta_com_item_produzido_ou_entregue_nao_perde_itens(self):
+        """O desktop trava a tabela e manda apagar tudo; a API recusa ja a primeira remocao."""
+        cases = {
+            "produzido": ("CP 9703", "produced = true"),
+            "entregue": ("CP 9704", "delivered = true"),
+            "produzir nao": ("CP 9705", None),
+        }
+        for name, (number, assignment) in cases.items():
+            with self.subTest(name):
+                headers, proposal_id = self._proposal(number)
+                if assignment:
+                    self._sql(f"UPDATE proposal_items SET {assignment} WHERE proposal_id = :id AND item_number = '4'", id=proposal_id)
+                else:  # cadastrado como "Produzir internamente = Nao": ja nasce produzido
+                    response = self.client.post(f"/api/v1/proposals/{proposal_id}/items", json={"item_number": "6", "description": "Comprado", "quantity": "1", "produce_internally": False}, headers=headers)
+                    self.assertEqual(response.status_code, 201, response.text)
+                before = self._rows(proposal_id)
+                warnings = self._edit_in_desktop(headers, proposal_id, lambda dialog: dialog.fields["cliente"].setText("Cliente novo"), locked=True)
+                self.assertEqual(warnings, ["Os itens nao podem ser removidos porque ha item produzido ou entregue nesta proposta. Nenhum item foi apagado; alteracoes nos dados gerais ja foram salvas."])
+                self.assertEqual(self._rows(proposal_id), before)
+                self.assertEqual(self.client.get(f"/api/v1/proposals/{proposal_id}", headers=headers).json()["customer_name"], "Cliente novo")
 
 
 if __name__ == "__main__":
