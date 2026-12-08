@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import tempfile
-from pathlib import Path
+import threading
+from pathlib import Path, PureWindowsPath
 
+import anyio
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,11 +19,39 @@ from api.app.modules.auth.permissions import PROPOSALS_CREATE
 from api.app.modules.nomus_integration import service as nomus_integration_service
 from api.app.modules.nomus_integration.schemas import NomusImportRequest
 from api.app.modules.product_catalog import service as product_catalog_service
+from api.app.modules.proposal_import.cadastro import preparar_cadastro
+from api.app.modules.proposal_import.legacy_pdf_parser import parse_nomus_pdf as parse_nomus_pdf_antigo
 from api.app.modules.proposal_import.pipeline import import_nomus_pdf
 
 router = APIRouter(tags=["proposal_import"])
 
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+# O PyMuPDF nao suporta uso por varias threads ao mesmo tempo: um PDF por vez.
+_TRAVA_PDF = threading.Lock()
+_AVISO_LEITOR_ANTIGO = (
+    "A importação híbrida não interpretou totalmente este PDF; foi usado o leitor anterior como fallback. "
+    "Revise os dados manualmente."
+)
+
+
+def preparar_pdf(path: Path, nome_arquivo: str) -> dict:
+    """Leitura do PDF mais o cadastro pronto. `ValueError` quando nenhum leitor entende o arquivo."""
+    with _TRAVA_PDF:
+        try:
+            payload = import_nomus_pdf(path).to_dict()
+        except Exception:
+            payload = parse_nomus_pdf_antigo(path).to_dict()
+            payload["warnings"] = [_AVISO_LEITOR_ANTIGO, *payload["warnings"]]
+    payload.update(
+        preparar_cadastro(
+            payload,
+            origem="NOMUS_PDF",
+            # So vai para os metadados; no disco o nome e sempre fixo.
+            nome_arquivo=PureWindowsPath(nome_arquivo).name[:200],
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+    )
+    return payload
 
 
 @router.post("/proposals/import/pdf")
@@ -39,25 +70,24 @@ async def import_proposal_pdf(
         raise ApiError(error_codes.PROPOSAL_IMPORT_PDF_INVALID, "Arquivo PDF excede o tamanho maximo permitido (25MB).", status_code=422)
 
     with tempfile.TemporaryDirectory(prefix="proposal_import_") as tmp_dir:
-        tmp_path = Path(tmp_dir) / (file.filename or "upload.pdf")
+        tmp_path = Path(tmp_dir) / "upload.pdf"
         tmp_path.write_bytes(content)
         try:
-            result = import_nomus_pdf(tmp_path)
+            payload = await anyio.to_thread.run_sync(preparar_pdf, tmp_path, file.filename or "")
         except ValueError as exc:
             raise ApiError(error_codes.PROPOSAL_IMPORT_PDF_INVALID, str(exc), status_code=422) from exc
 
-    payload = result.to_dict()
-    payload["weight_preview"] = await _weight_preview(session, result)
+    payload["weight_preview"] = await _weight_preview(session, payload["cadastro"])
     return JSONResponse(content=payload)
 
 
-async def _weight_preview(session: AsyncSession, result) -> dict:
+async def _weight_preview(session: AsyncSession, cadastro: dict) -> dict:
     """Peso nunca vem do texto do PDF: pre-visualiza o peso oficial (Nomus, via
     pedido/proposta) para os codigos extraidos, sem persistir nada ainda. A
     resolucao definitiva e feita de novo pelo backend na criacao da proposta
     (POST /proposals), que e a fonte de verdade."""
-    proposal_number = result.proposal_number.value if result.proposal_number else None
-    codes = [item.product_code for item in result.items]
+    proposal_number = cadastro["proposal_number"] or None
+    codes = [item["product_code"] for item in cadastro["items"] if item["product_code"] != "-"]
     if not codes:
         return {}
     resolved = await product_catalog_service.resolve_weights(session, proposal_number=proposal_number, codes=codes)

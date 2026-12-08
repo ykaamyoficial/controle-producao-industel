@@ -18,7 +18,7 @@ def _proposta(numero="CP 05252", raw_id=123, itens=None):
     return {
         "id": raw_id,
         "proposta": numero,
-        "dataHoraAbertura": "2026-06-19T10:00:00",
+        "dataHoraAbertura": "19/06/2026 00:00:00",
         "nomeCliente": "CLIENTE SINTETICO",
         "obraSite": "OBRA TESTE",
         "pedidoCompraCliente": "OC-1",
