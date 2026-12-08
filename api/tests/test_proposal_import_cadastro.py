@@ -208,6 +208,15 @@ def test_pdf_com_paginas_demais_e_recusado_antes_dos_leitores(tmp_path):
         _preparar_arquivo(tmp_path, _bytes_pdf(paginas=31))
 
 
+def test_pdf_ja_recusado_pela_contagem_declarada_nao_abre_o_pdfplumber(tmp_path):
+    conteudo = _bytes_pdf(paginas=31)
+    # contar com o pdfplumber um PDF enorme leva minutos com a trava dos PDFs presa
+    with patch.object(router.pdfplumber, "open") as abrir, pytest.raises(ValueError, match="31 páginas"):
+        _preparar_arquivo(tmp_path, conteudo)
+
+    abrir.assert_not_called()
+
+
 def test_pdf_que_declara_menos_paginas_tambem_e_recusado(tmp_path):
     forjado = _bytes_pdf(paginas=50).replace(b"/Count 50", b"/Count 1 ")
     with fitz.open(stream=forjado, filetype="pdf") as documento:

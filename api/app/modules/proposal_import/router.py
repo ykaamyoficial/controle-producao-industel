@@ -71,11 +71,13 @@ def _recusar_pdf_grande(path: Path) -> None:
     except Exception as exc:
         raise ValueError("Nao foi possivel ler o PDF informado.") from exc
     # O PyMuPDF confia no /Count declarado; o pdfplumber, que faz a leitura pesada, percorre as paginas reais.
-    try:
-        with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
-            paginas = max(paginas, len(pdf.pages))
-    except Exception:
-        pass  # o que o pdfplumber nao abre ele tambem nao le
+    # So quando o declarado passa no limite: contar um PDF enorme leva minutos com a trava presa.
+    if paginas <= _MAX_PAGINAS_PDF:
+        try:
+            with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
+                paginas = len(pdf.pages)
+        except Exception:
+            pass  # o que o pdfplumber nao abre ele tambem nao le
     if paginas > _MAX_PAGINAS_PDF:
         raise ValueError(f"O PDF tem {paginas} páginas; o limite da importação é {_MAX_PAGINAS_PDF}.")
 
