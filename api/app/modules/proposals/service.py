@@ -6128,6 +6128,9 @@ async def update_item(session: AsyncSession, item_id: int, payload: ProposalItem
 async def delete_item(session: AsyncSession, item_id: int, actor: User, *, request_id: str | None) -> None:
     item, proposal = await _lock_item_for_edit(session, item_id)
     if item.active:
+        # Mesma trava da tela do desktop, que nesse caso manda apagar todos os itens ao salvar.
+        if any(row.produced or row.delivered for row in _active_items(proposal)):
+            raise ApiError(error_codes.PROPOSAL_CANNOT_BE_EDITED, "Os itens nao podem ser removidos porque ha item produzido ou entregue nesta proposta. Nenhum item foi apagado; alteracoes nos dados gerais ja foram salvas.", status_code=409)
         item.active = False
         _touch(item, actor)
         _touch(proposal, actor)
