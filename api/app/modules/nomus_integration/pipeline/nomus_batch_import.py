@@ -271,14 +271,10 @@ class NomusBatchImportService:
 
         with self._metrics_collector.stage("location"):
             self._locate_targets_grouped(to_locate, is_cancelled=is_cancelled, cancellation_token=token, batch_id=batch_id)
+        with self._metrics_collector.stage("data_items"):
+            self._prepare_found_targets(to_locate, batch_id=batch_id)
         if self._cancelled(is_cancelled, token):
             self._cancel_pending(targets)
-            result = self._build_result(targets, batch_id)
-            self._emit_finished(result, batch_id, cancelled=True)
-            return result
-
-        with self._metrics_collector.stage("data_items"):
-            self._prepare_found_targets(to_locate, is_cancelled=is_cancelled, cancellation_token=token, batch_id=batch_id)
         result = self._build_result(targets, batch_id)
         counts = result.counts_by_state()
         log.info(
@@ -343,6 +339,8 @@ class NomusBatchImportService:
             if not pending or self._cancelled(is_cancelled, cancellation_token):
                 return
             latest = self._latest_reference(endpoint)
+            if self._cancelled(is_cancelled, cancellation_token):
+                return
             if latest is None:
                 for target in pending:
                     target.endpoint = endpoint
@@ -376,6 +374,9 @@ class NomusBatchImportService:
             log.info("nomus.batch groups endpoint=%s pages=%s", endpoint, sorted(groups))
             self._fetch_pages_and_resolve(endpoint, sorted(groups), pending, is_cancelled=is_cancelled, cancellation_token=cancellation_token, batch_id=batch_id)
             self._resolve_neighbors(endpoint, pending, is_cancelled=is_cancelled, cancellation_token=cancellation_token, batch_id=batch_id)
+            for target in pending:
+                if target.state == NomusBatchTargetState.LOCATING and target.error:
+                    self._set_state(target, NomusBatchTargetState.FAILED, target.error, batch_id)
             if self._cancelled(is_cancelled, cancellation_token):
                 return
 
@@ -429,6 +430,9 @@ class NomusBatchImportService:
             page_results = self._fetch_pages(endpoint, sorted(pages), is_cancelled=is_cancelled, cancellation_token=cancellation_token, batch_id=batch_id)
             for page, outcome in page_results.items():
                 if isinstance(outcome, Exception):
+                    for target in pending:
+                        if abs(page - int(target.estimated_page or 1)) <= self.locator.neighbor_limit:
+                            target.error = self._error_message(outcome)
                     continue
                 self._resolve_pending_from_records(endpoint, page, outcome, pending, batch_id=batch_id)
 
@@ -454,6 +458,7 @@ class NomusBatchImportService:
                 target.endpoint = endpoint
                 target.matched_page = page
                 target.matched_payload = matches[0]
+                target.error = None
                 self._set_state(target, NomusBatchTargetState.FOUND, f"Proposta localizada na pagina {page}.", batch_id)
                 log.info("nomus.batch target=%s state=FOUND endpoint=%s page=%s", target.canonical_identifier, endpoint, page)
 
@@ -506,15 +511,10 @@ class NomusBatchImportService:
         self,
         targets: list[NomusBatchTargetResult],
         *,
-        is_cancelled: BatchCancelCheck | None,
-        cancellation_token: CancellationToken,
         batch_id: str,
     ) -> None:
         for target in targets:
             if target.state != NomusBatchTargetState.FOUND:
-                continue
-            if self._cancelled(is_cancelled, cancellation_token):
-                self._set_state(target, NomusBatchTargetState.CANCELLED, "Importacao cancelada antes da preparacao.", batch_id)
                 continue
             self._set_state(target, NomusBatchTargetState.FETCHING_DETAILS, "Preparando dados operacionais.", batch_id)
             try:

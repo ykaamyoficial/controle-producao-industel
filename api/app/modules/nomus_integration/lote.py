@@ -6,6 +6,7 @@ O navegador divide a lista em blocos, remove repetidos entre blocos e grava prop
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import anyio
@@ -23,7 +24,7 @@ from api.app.modules.proposal_import.cadastro import preparar_cadastro
 from api.app.modules.proposals.number_lookup import number_in_use
 
 # shortcut: o gateway corta em 120 s; o que sobrar volta como falha para tentar de novo. Fila so se 20 nao couberem.
-TEMPO_MAXIMO_SEGUNDOS = 100
+TEMPO_MAXIMO_SEGUNDOS = 90
 
 _MENSAGENS = {
     "READY": "Dados prontos para conferencia.",
@@ -34,9 +35,28 @@ _MENSAGENS = {
 }
 
 
+class _ClienteComPrazo:
+    """Nenhuma consulta passa do prazo do pedido, nem a que trava ou chega a conta-gotas."""
+
+    def __init__(self, cliente: NomusApiClient, limite: float):
+        self.cliente, self.limite = cliente, limite
+
+    def get(self, endpoint: str, params: dict | None = None):
+        restante = self.limite - time.monotonic()
+        if restante <= 0:
+            raise TimeoutError
+        # a consulta abandonada morre sozinha pelo timeout de socket do cliente
+        executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            return executor.submit(self.cliente.get, endpoint, params=params).result(timeout=restante)
+        finally:
+            executor.shutdown(wait=False)
+
+
 async def preparar_lote(session: AsyncSession, identifiers: list[str], *, batch_id: str) -> dict:
     base_url, api_key = await nomus_integration_service.configuracao_ativa(session)
-    importer = NomusApiImporter(NomusApiClient(base_url=base_url, api_key=api_key))
+    limite = time.monotonic() + TEMPO_MAXIMO_SEGUNDOS
+    importer = NomusApiImporter(_ClienteComPrazo(NomusApiClient(base_url=base_url, api_key=api_key), limite))
 
     # O servico roda em thread e nao pode usar a sessao async: as ja cadastradas sao consultadas antes.
     cadastradas = set()
@@ -45,7 +65,6 @@ async def preparar_lote(session: AsyncSession, identifiers: list[str], *, batch_
             cadastradas.add(alvo.canonical_identifier)
 
     servico = NomusBatchImportService(importer, exists_checker=cadastradas.__contains__)
-    limite = time.monotonic() + TEMPO_MAXIMO_SEGUNDOS
     resultado = await anyio.to_thread.run_sync(
         partial(servico.prepare_batch, identifiers, batch_id=batch_id, is_cancelled=lambda: time.monotonic() > limite)
     )

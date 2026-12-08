@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+import time
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -28,6 +30,24 @@ class ClienteComFalha(ClienteFalso):
         if len(self.calls) <= self.falhas:
             raise self.erro
         return resposta
+
+
+class ClientePorPagina(ClienteFalso):
+    """Por pagina: um Event trava a consulta, uma excecao e levantada, uma lista e devolvida."""
+
+    def __init__(self, paginas):
+        super().__init__()
+        self.paginas = paginas
+
+    def get(self, endpoint, params=None):
+        efeito = self.paginas.get((params or {}).get("pagina"))
+        if isinstance(efeito, threading.Event):
+            efeito.wait(30)
+        if isinstance(efeito, Exception):
+            raise efeito
+        if isinstance(efeito, list):
+            return efeito
+        return super().get(endpoint, params)
 
 
 @contextmanager
@@ -95,6 +115,42 @@ class LoteTests(unittest.TestCase):
         self.assertEqual(saida["targets"][0]["state"], "FAILED")
         self.assertIn("Tempo", saida["targets"][0]["message"])
         self.assertEqual(cliente.calls, [])
+
+    def test_tempo_esgotado_devolve_o_que_ja_achou_mesmo_com_pagina_travada(self):
+        solta = threading.Event()
+        try:
+            inicio = time.monotonic()
+            with patch.object(lote, "TEMPO_MAXIMO_SEGUNDOS", 0.5):
+                saida = preparar(["CP05252", "CP05000"], ClientePorPagina({6: solta}))
+            self.assertLess(time.monotonic() - inicio, 5)
+        finally:
+            solta.set()
+        achado, resto = saida["targets"]
+        self.assertEqual((achado["state"], resto["state"]), ("READY", "FAILED"))
+        self.assertIsNotNone(achado["cadastro"])
+        self.assertIn("Tempo", resto["message"])
+
+    def test_pagina_inicial_travada_responde_no_prazo(self):
+        solta = threading.Event()
+        try:
+            inicio = time.monotonic()
+            with patch.object(lote, "TEMPO_MAXIMO_SEGUNDOS", 0.5):
+                saida = preparar(["CP05252"], ClientePorPagina({1: solta}))
+            self.assertLess(time.monotonic() - inicio, 5)
+        finally:
+            solta.set()
+        self.assertEqual(saida["targets"][0]["state"], "FAILED")
+        self.assertIn("Tempo", saida["targets"][0]["message"])
+
+    def test_falha_em_pagina_vizinha_nao_vira_nao_encontrada(self):
+        erro = NomusApiClientError("rate_limited", "O Nomus limitou as requisicoes.", status_code=429)
+        # CP05200: pagina estimada 2; a vizinha 3 falha
+        alvo = preparar(["CP05200"], ClientePorPagina({3: erro}))["targets"][0]
+        self.assertEqual((alvo["state"], alvo["message"]), ("FAILED", "O Nomus limitou as requisicoes."))
+
+        achada = {**PEDIDO, "id": 124, "proposta": "CP 05200"}
+        alvo = preparar(["CP05200"], ClientePorPagina({3: erro, 4: [achada]}))["targets"][0]
+        self.assertEqual((alvo["state"], alvo["message"]), ("READY", "Dados prontos para conferencia."))
 
     def test_erro_inesperado_nao_mostra_chave(self):
         with patch.object(logging.getLogger("nomus_batch_import"), "disabled", False), self.assertLogs(level="DEBUG") as logs:
