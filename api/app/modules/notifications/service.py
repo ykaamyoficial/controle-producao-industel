@@ -14,6 +14,7 @@ from api.app.core.exceptions import ApiError
 from api.app.core import error_codes
 from api.app.modules.auth.models import User
 from api.app.modules.chat.ws_manager import manager as ws_manager
+from api.app.modules.logistics.calendar_rules import LOCAL_TZ
 from api.app.modules.notifications.defaults import (
     CATEGORY_DEFAULTS,
     CHANNELS,
@@ -168,7 +169,7 @@ async def _delivery_plan(session: AsyncSession, *, user_id: int, category: str, 
         else _pref_from_default(category)
     )
     settings = await session.get(NotificationUserSettings, user_id)
-    quiet = _quiet_active(settings, datetime.now().time()) and severity != "critica"
+    quiet = _quiet_active(settings, datetime.now(LOCAL_TZ).time()) and severity != "critica"
     quiet_channels = set(settings.quiet_channels or []) if settings is not None else set()
 
     plan: dict[str, str] = {}

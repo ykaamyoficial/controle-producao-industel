@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.security import HTTPAuthorizationCredentials
@@ -71,10 +72,11 @@ async def unread_summary(
 async def catch_up(
     since_id: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    channel: Literal["tray"] | None = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
     actor: User = Depends(require_permission(NOTIFICATIONS_VIEW)),
 ):
-    return await service.catch_up(session, actor, since_id=since_id, limit=limit)
+    return await service.catch_up(session, actor, since_id=since_id, limit=limit, channel=channel)
 
 
 @router.post("/notifications/{notification_id}/read", status_code=status.HTTP_204_NO_CONTENT)
