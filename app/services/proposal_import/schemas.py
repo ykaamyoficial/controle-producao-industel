@@ -260,7 +260,7 @@ class ProposalImportItem:
             "product_code": self.product_code,
             "description": self.description,
             "unit": self.unit,
-            "quantity": self.quantity,
+            "quantity": _json_safe(self.quantity),
             "ncm": self.ncm,
             "weight_kg": self.weight_kg,
             "weight_extracted_from_text": self.weight_extracted_from_text,

@@ -91,17 +91,26 @@ def test_paridade_pdf(caso, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("lida", "no_desktop", "na_api"),
-    [("2,5", "2.0000", "2.5000"), ("1.234,5", "1234.0000", "1234.5000"), ("0,5", "1.0000", "0.5000")],
+    ("lida", "gravada"),
+    [("2,5", "2.5000"), ("2.5", "2.5000"), ("1.234,5", "1234.5000"), ("0,5", "0.5000"), ("1,125", "1.1250")],
 )
-def test_quantidade_fracionada_difere_de_proposito(lida, no_desktop, na_api, tmp_path):
-    """O leitor do desktop corta a fracao (e troca 0 por 1). A API mantem o valor do PDF."""
+def test_quantidade_fracionada_e_mantida(lida, gravada, tmp_path):
     from api.app.modules.proposal_import.router import preparar_pdf
 
     pdf = criar_pdf(tmp_path, _proposta(_item("001", "SUPORTE TESTE", lida)))
+    desktop = cadastro_do_desktop(pdf)
 
-    assert cadastro_do_desktop(pdf)["items"][0]["quantity"] == no_desktop
-    assert preparar_pdf(pdf, pdf.name)["cadastro"]["items"][0]["quantity"] == na_api
+    assert desktop["items"][0]["quantity"] == gravada
+    assert diferencas(desktop, preparar_pdf(pdf, pdf.name)["cadastro"]) == []
+
+
+def test_quantidade_zero_nao_e_gravada(tmp_path):
+    from api.app.modules.proposal_import.router import preparar_pdf
+
+    pdf = criar_pdf(tmp_path, _proposta(_item("001", "SUPORTE TESTE", "0")))
+
+    assert cadastro_do_desktop(pdf) is None
+    assert preparar_pdf(pdf, pdf.name)["pendencias"]
 
 
 def test_apoio_detecta_diferenca():
