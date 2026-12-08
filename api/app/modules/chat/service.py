@@ -653,10 +653,11 @@ async def answer_question(session: AsyncSession, question_message_id: int, actor
     return _message_out(answer, users_by_id)
 
 
-async def _get_question(session: AsyncSession, message_id: int) -> ChatMessage:
+async def _get_question(session: AsyncSession, message_id: int, actor: User) -> ChatMessage:
     question = await session.get(ChatMessage, message_id)
     if question is None or question.message_type != "PERGUNTA":
         raise ApiError(error_codes.CHAT_MESSAGE_NOT_FOUND, "Pergunta nao encontrada.", status_code=404)
+    _ensure_can_view_conversation(actor, await get_conversation(session, question.conversation_id))
     return question
 
 
@@ -665,8 +666,10 @@ async def mark_question_viewed(session: AsyncSession, message_id: int, actor: Us
     novo nao atualiza o horario (PDF: 'mostrar quem visualizou e quando, sem
     alterar o status'). Chamado automaticamente pelo desktop ao renderizar o
     card da pergunta pro responsavel, sem exigir uma acao extra dele."""
-    question = await _get_question(session, message_id)
-    if question.mentioned_user_id == actor.id and question.viewed_at is None:
+    question = await _get_question(session, message_id, actor)
+    if question.mentioned_user_id != actor.id:
+        raise PermissionDeniedError("Somente o responsavel pela pergunta pode marca-la como vista.")
+    if question.viewed_at is None:
         question.viewed_at = func.now()
         await session.commit()
         await session.refresh(question)
@@ -675,7 +678,7 @@ async def mark_question_viewed(session: AsyncSession, message_id: int, actor: Us
 
 
 async def cancel_question(session: AsyncSession, message_id: int, actor: User, reason: str) -> MessageOut:
-    question = await _get_question(session, message_id)
+    question = await _get_question(session, message_id, actor)
     if question.question_status == "RESPONDIDA":
         raise ApiError(error_codes.CHAT_QUESTION_ALREADY_ANSWERED, "Esta pergunta ja foi respondida e nao pode ser cancelada.", status_code=409)
     if question.question_status == "CANCELADA":
@@ -729,7 +732,7 @@ async def reassign_question(session: AsyncSession, message_id: int, actor: User,
     desktop esconda o botao (o backend continua sendo a autoridade, PDF 16)."""
     if not user_has_permission(actor, CHAT_ADMIN):
         raise PermissionDeniedError("Somente um administrador do chat pode reatribuir uma pergunta.")
-    question = await _get_question(session, message_id)
+    question = await _get_question(session, message_id, actor)
     if question.question_status in ("RESPONDIDA", "CANCELADA"):
         raise ApiError(error_codes.CHAT_QUESTION_REASSIGN_DENIED, "Esta pergunta ja foi finalizada e nao pode ser reatribuida.", status_code=409)
 
@@ -970,6 +973,8 @@ async def upload_attachment(
         raise ApiError(error_codes.CHAT_MESSAGE_NOT_FOUND, "Mensagem nao encontrada.", status_code=404)
     conversation = message.conversation or await get_conversation(session, message.conversation_id)
     _ensure_can_view_conversation(actor, conversation)
+    if message.author_user_id != actor.id and not user_has_permission(actor, CHAT_ADMIN):
+        raise PermissionDeniedError("Somente o autor da mensagem ou um administrador do chat pode anexar arquivos nela.")
     if conversation.status == "FINALIZADA":
         raise ApiError(error_codes.CHAT_CONVERSATION_FINALIZED, "Esta conversa esta finalizada e nao aceita anexos.", status_code=409)
     settings = get_settings()
@@ -1349,8 +1354,10 @@ async def get_proposal_timeline(
                     id=message.id,
                     source="chat",
                     entry_kind=message.message_type,
+                    client_message_id=message.client_message_id,
                     author_user_id=message.author_user_id,
                     author_name=author.display_name if author else None,
+                    author_avatar_available=bool(author and author.avatar_bytes),
                     mentioned_user_id=message.mentioned_user_id,
                     mentioned_user_name=mentioned.display_name if mentioned else None,
                     question_status=_effective_question_status(message.question_status, message.due_at),
