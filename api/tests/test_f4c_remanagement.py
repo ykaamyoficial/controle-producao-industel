@@ -130,3 +130,19 @@ class F4cRemanagementTests(WarehouseApiTestCase):
         self._set(destination["id"], current_area="EXPEDICAO")
         self.assertEqual(self._send("/shipping/remanagements", body)["id"], first["id"])
         self.assertEqual(self._rows(), 1)
+
+    def test_mesmo_saldo_de_origem_para_dois_itens_e_recusado_na_revisao(self):
+        source = self._proposal("R-ORI", produce=True)
+        items = [_item_payload(number, product_code="450.400", quantity="10.0000", requires_galvanization=False) for number in ("1", "2")]
+        created = self._send("/proposals", _proposal_payload("R-DOIS", items))
+        destination = self._send(f"/proposals/{created['id']}/status", {"version": created["version"], "to_area": "PRODUCAO", "to_status": "LIBERADO_PRODUCAO", "reason": "Liberacao"})
+        plan = self._plan(destination, source, allocated="6")
+        second_id = destination["items"][1]["id"]
+        plan["items"].append({"destination_item_id": second_id, "requested_quantity": "10"})
+        plan["allocations"].append(plan["allocations"][0] | {"destination_item_id": second_id})
+        review = self._call("review", plan)
+        self.assertEqual(review.status_code, 200, review.text)
+        self.assertFalse(review.json()["valid"], review.text)
+        self.assertIn("ALLOCATION_EXCEEDS_SOURCE_SNAPSHOT", [error["code"] for error in review.json()["errors"]])
+        self.assertEqual(self._call("confirm", plan).status_code, 409)
+        self.assertEqual(self._rows(), 0)
