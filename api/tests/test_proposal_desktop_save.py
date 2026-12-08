@@ -143,7 +143,7 @@ class DesktopSaveProposalTests(unittest.TestCase):
         self.assertFalse(fifth["active"])
 
     def test_proposta_com_item_produzido_ou_entregue_nao_perde_itens(self):
-        """O desktop trava a tabela e manda apagar tudo; a API recusa ja a primeira remocao."""
+        """Tabela travada: o desktop nao manda itens. O antigo mandava apagar tudo, e a API segue recusando."""
         cases = {
             "produzido": ("CP 9703", "produced = true"),
             "entregue": ("CP 9704", "delivered = true"),
@@ -159,7 +159,9 @@ class DesktopSaveProposalTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 201, response.text)
                 before = self._rows(proposal_id)
                 warnings = self._edit_in_desktop(headers, proposal_id, lambda dialog: dialog.fields["cliente"].setText("Cliente novo"), locked=True)
-                self.assertEqual(warnings, ["Os itens nao podem ser removidos porque ha item produzido ou entregue nesta proposta. Nenhum item foi apagado; alteracoes nos dados gerais ja foram salvas."])
+                self.assertEqual(warnings, [])
+                refused = self.client.delete(f"/api/v1/proposal-items/{before[0]['id']}", headers=headers)
+                self.assertEqual(refused.status_code, 409, refused.text)
                 self.assertEqual(self._rows(proposal_id), before)
                 self.assertEqual(self.client.get(f"/api/v1/proposals/{proposal_id}", headers=headers).json()["customer_name"], "Cliente novo")
 
