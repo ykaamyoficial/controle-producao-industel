@@ -265,6 +265,11 @@ class ProposalItemUpdate(BaseModel):
     requires_galvanization: bool | None = None
     notes: str | None = None
 
+    @field_validator("item_number", mode="before")
+    @classmethod
+    def strip_item_number(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class ProposalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -5179,6 +5179,11 @@ def proposal_detail(row: Proposal) -> ProposalDetail:
 
 async def create_proposal(session: AsyncSession, payload: ProposalCreate, actor: User, *, request_id: str | None) -> ProposalDetail:
     await ensure_number_not_duplicate(session, payload.proposal_number)
+    seen: set[str] = set()
+    for item_payload in payload.items:
+        if item_payload.item_number in seen:
+            raise ApiError(error_codes.PROPOSAL_ITEM_INVALID, f"Numero de item duplicado: {item_payload.item_number}.", status_code=422)
+        seen.add(item_payload.item_number)
     current_area, current_status = ProposalStateMachine.initial_state()
     warehouse_status = _normalize_warehouse_status(payload.warehouse_status)
     proposal = Proposal(
@@ -5224,6 +5229,7 @@ async def create_proposal(session: AsyncSession, payload: ProposalCreate, actor:
 
 
 async def update_proposal(session: AsyncSession, proposal_id: int, payload: ProposalUpdate, actor: User, *, request_id: str | None) -> ProposalDetail:
+    await _lock_proposal_row(session, proposal_id)
     proposal = await get_proposal(session, proposal_id)
     _ensure_proposal_not_cancelled(proposal)
     _ensure_version(proposal.version, payload.version)
@@ -5992,11 +5998,38 @@ async def set_proposal_active(session: AsyncSession, proposal_id: int, active: b
     return proposal_detail(await get_proposal(session, proposal.id))
 
 
-async def create_item(session: AsyncSession, proposal_id: int, payload: ProposalItemCreate, actor: User, *, request_id: str | None) -> ProposalItemDetail:
-    proposal = await get_proposal(session, proposal_id)
+def _ensure_items_editable(proposal: Proposal) -> None:
     _ensure_proposal_not_cancelled(proposal)
+    if proposal.parent_proposal_id is not None or proposal.is_partial:
+        raise ApiError(error_codes.PROPOSAL_CANNOT_BE_EDITED, "Os itens de uma parcial nao podem ser alterados.", status_code=409)
     ProposalStateMachine.ensure_editable(proposal.current_area, proposal.current_status)
-    item = await _new_item(session, proposal.id, proposal.proposal_number, payload, actor)
+
+
+async def _ensure_item_number_free(session: AsyncSession, proposal_id: int, item_number: str, *, except_item_id: int | None = None) -> None:
+    """Item removido continua ocupando o numero (unicidade no banco). Chamar com a proposta ja travada."""
+    clause = select(ProposalItem.id).where(ProposalItem.proposal_id == proposal_id, ProposalItem.item_number == item_number, ProposalItem.id != (except_item_id or 0))
+    if (await session.execute(clause.limit(1))).first() is not None:
+        raise ApiError(error_codes.PROPOSAL_ITEM_INVALID, "Ja existe (ou existiu) um item com este numero.", status_code=409)
+
+
+async def _lock_item_for_edit(session: AsyncSession, item_id: int) -> tuple[ProposalItem, Proposal]:
+    proposal_id = (await session.execute(select(ProposalItem.proposal_id).where(ProposalItem.id == item_id))).scalar_one_or_none()
+    if proposal_id is not None:
+        await _lock_proposal_row(session, proposal_id)
+    item = await _get_item_model(session, item_id)  # depois do bloqueio: estado atual (e o 404)
+    proposal = await get_proposal(session, item.proposal_id)
+    _ensure_items_editable(proposal)
+    return item, proposal
+
+
+async def create_item(session: AsyncSession, proposal_id: int, payload: ProposalItemCreate, actor: User, *, request_id: str | None) -> ProposalItemDetail:
+    # O peso pode consultar o Nomus: resolve antes de travar a proposta.
+    number = (await session.execute(select(Proposal.proposal_number).where(Proposal.id == proposal_id))).scalar_one_or_none()
+    item = await _new_item(session, proposal_id, number, payload, actor)
+    await _lock_proposal_row(session, proposal_id)
+    proposal = await get_proposal(session, proposal_id)
+    _ensure_items_editable(proposal)
+    await _ensure_item_number_free(session, proposal.id, item.item_number)
     try:
         session.add(item)
         _touch(proposal, actor)
@@ -6010,11 +6043,10 @@ async def create_item(session: AsyncSession, proposal_id: int, payload: Proposal
 
 
 async def update_item(session: AsyncSession, item_id: int, payload: ProposalItemUpdate, actor: User, *, request_id: str | None) -> ProposalItemDetail:
-    item = await _get_item_model(session, item_id)
-    proposal = await get_proposal(session, item.proposal_id)
-    _ensure_proposal_not_cancelled(proposal)
-    ProposalStateMachine.ensure_editable(proposal.current_area, proposal.current_status)
+    item, proposal = await _lock_item_for_edit(session, item_id)
     _ensure_version(item.version, payload.version)
+    if payload.item_number is not None and payload.item_number != item.item_number:
+        await _ensure_item_number_free(session, proposal.id, payload.item_number, except_item_id=item.id)
     changed: list[str] = []
     data = payload.model_dump(exclude_unset=True)
     data.pop("version", None)
@@ -6042,6 +6074,7 @@ async def update_item(session: AsyncSession, item_id: int, payload: ProposalItem
         item.weight_synced_at = None
         changed.append("unit_weight")
     elif code_changed:
+        # shortcut: consulta o Nomus com a proposta travada (o desktop sempre manda o peso); resolver antes do bloqueio se a web trocar so o codigo.
         weight = await _resolve_item_weight(
             session,
             proposal_number=proposal.proposal_number,
@@ -6072,10 +6105,7 @@ async def update_item(session: AsyncSession, item_id: int, payload: ProposalItem
 
 
 async def delete_item(session: AsyncSession, item_id: int, actor: User, *, request_id: str | None) -> None:
-    item = await _get_item_model(session, item_id)
-    proposal = await get_proposal(session, item.proposal_id)
-    _ensure_proposal_not_cancelled(proposal)
-    ProposalStateMachine.ensure_editable(proposal.current_area, proposal.current_status)
+    item, proposal = await _lock_item_for_edit(session, item_id)
     if item.active:
         item.active = False
         _touch(item, actor)
