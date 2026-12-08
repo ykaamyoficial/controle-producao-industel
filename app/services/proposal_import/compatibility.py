@@ -42,7 +42,7 @@ def to_current_payload(result: StandardProposalImportResult) -> dict[str, Any]:
                 "unit": item.unit,
                 "quantity": int(item.quantity) if item.quantity is not None and item.quantity == item.quantity.to_integral_value() else _legacy_value(item.quantity),
                 "ncm": item.ncm,
-                "weight_kg": _legacy_value(item.total_weight),
+                "weight_kg": _legacy_value(_peso_por_peca(item, result)),
                 "weight_extracted_from_text": item.total_weight is not None,
                 "weight_needs_confirmation": item.weight_needs_confirmation,
                 "raw_text": item.description,
@@ -55,6 +55,17 @@ def to_current_payload(result: StandardProposalImportResult) -> dict[str, Any]:
         "warnings": [warning.to_dict() for warning in result.warnings],
         "requires_human_review": result.metadata.requires_human_review if result.metadata else True,
     }
+
+
+def _peso_por_peca(item: Any, result: StandardProposalImportResult) -> Decimal | None:
+    """`weight_kg` e peso unitario. O Nomus so manda o total do item; no PDF o campo ja e por peca."""
+    if not result.metadata or result.metadata.source != "nomus_api":
+        return item.total_weight
+    if item.unit_weight is not None:
+        return item.unit_weight
+    if item.total_weight is None or not item.quantity or item.quantity <= 0:
+        return None
+    return (item.total_weight / item.quantity).quantize(Decimal("0.0001"))
 
 
 def _legacy_value(value: Any) -> Any:
