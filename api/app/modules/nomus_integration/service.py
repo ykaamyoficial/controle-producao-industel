@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import ssl
 import time
 from datetime import datetime
@@ -22,6 +23,8 @@ from api.app.modules.nomus_integration.pipeline.nomus_api_client import NomusApi
 from api.app.modules.nomus_integration.pipeline.nomus_api_importer import NomusApiImportError, NomusApiImporter
 from api.app.modules.nomus_integration.schemas import NomusConnectionTestOut, NomusSettingsOut
 from api.app.modules.proposal_import.pipeline.schemas import StandardProposalImportResult
+
+log = logging.getLogger("nomus_integration")
 
 METADATA_KEY = "nomus_api"
 DEFAULT_TIMEOUT_SECONDS = 10
@@ -200,7 +203,18 @@ async def test_connection(session: AsyncSession, *, base_url: str | None = None,
     return result
 
 
-async def fetch_proposal_from_nomus(session: AsyncSession, identifier: str) -> StandardProposalImportResult:
+def motivo_indisponivel(settings_out: NomusSettingsOut) -> str | None:
+    if not settings_out.enabled:
+        return "A integracao Nomus esta desativada nas Configuracoes."
+    if not settings_out.base_url:
+        return "Configure a URL da API Nomus antes de importar."
+    if not settings_out.api_key_configured:
+        return "Configure a chave da API Nomus antes de importar."
+    return None
+
+
+async def configuracao_ativa(session: AsyncSession) -> tuple[str, str]:
+    """(URL base, chave) para consultar o Nomus; 409 quando a integracao nao esta pronta."""
     settings_out = await load_settings(session)
     if not settings_out.enabled:
         raise ApiError(
@@ -215,8 +229,12 @@ async def fetch_proposal_from_nomus(session: AsyncSession, identifier: str) -> S
             "Nenhuma chave da API do Nomus configurada.",
             status_code=409,
         )
+    return settings_out.base_url, api_key
 
-    client = NomusApiClient(base_url=settings_out.base_url, api_key=api_key)
+
+async def fetch_proposal_from_nomus(session: AsyncSession, identifier: str) -> StandardProposalImportResult:
+    base_url, api_key = await configuracao_ativa(session)
+    client = NomusApiClient(base_url=base_url, api_key=api_key)
     importer = NomusApiImporter(client)
     try:
         return await anyio.to_thread.run_sync(importer.fetch_proposal, identifier)
@@ -230,4 +248,8 @@ async def fetch_proposal_from_nomus(session: AsyncSession, identifier: str) -> S
             error_codes.PROPOSAL_IMPORT_NOMUS_FAILED,
             "Nao foi possivel conectar ao Nomus. Verifique a URL base configurada e a conectividade do servidor.",
             status_code=422,
-        ) from exc
+        ) from None
+    except Exception as exc:
+        # A mensagem de uma falha inesperada pode conter o cabecalho com a chave: so o tipo vai para o log.
+        log.warning("Falha inesperada na consulta Nomus | tipo=%s", type(exc).__name__)
+        raise ApiError(error_codes.PROPOSAL_IMPORT_NOMUS_FAILED, "Nao foi possivel consultar o Nomus agora.", status_code=422) from None

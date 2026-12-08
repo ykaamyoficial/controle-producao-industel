@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse, urlunparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 import certifi
 
@@ -67,12 +67,22 @@ class NomusHttpTransport(Protocol):
         ...
 
 
+class _SameHostRedirect(HTTPRedirectHandler):
+    """O urllib repete o Authorization no redirecionamento: a chave so segue para o mesmo host e esquema."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlparse(newurl)[:2] != urlparse(req.full_url)[:2]:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class UrlLibNomusTransport:
     def get(self, url: str, *, headers: dict[str, str], timeout_seconds: int) -> NomusHttpResponse:
         context = ssl.create_default_context(cafile=certifi.where())
         request = Request(url, method="GET", headers=headers)
         try:
-            with urlopen(request, timeout=timeout_seconds, context=context) as response:
+            opener = build_opener(_SameHostRedirect, HTTPSHandler(context=context))
+            with opener.open(request, timeout=timeout_seconds) as response:
                 raw = response.read(MAX_RESPONSE_CHARS + 1)
                 text = raw[:MAX_RESPONSE_CHARS].decode("utf-8", errors="replace")
                 content_type = response.headers.get("Content-Type", "")

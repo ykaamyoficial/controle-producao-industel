@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -5204,8 +5205,9 @@ async def create_proposal(session: AsyncSession, payload: ProposalCreate, actor:
     try:
         session.add(proposal)
         await session.flush()
+        weights = await _resolve_item_weights(session, proposal_number=proposal.proposal_number, items=payload.items)
         for item_payload in payload.items:
-            session.add(await _new_item(session, proposal.id, proposal.proposal_number, item_payload, actor))
+            session.add(await _new_item(session, proposal.id, proposal.proposal_number, item_payload, actor, weights=weights))
         await session.flush()
         event_metadata = {
             "items": len(payload.items),
@@ -6939,6 +6941,14 @@ async def _get_item_model(session: AsyncSession, item_id: int) -> ProposalItem:
 _WEIGHT_QUANTIZE = Decimal("0.0001")
 
 
+async def _resolve_item_weights(
+    session: AsyncSession, *, proposal_number: str, items: Sequence[ProposalItemCreate]
+) -> dict[str, product_catalog_service.ResolvedWeight]:
+    """Uma resolucao para a proposta inteira: cada chamada varre paginas do Nomus."""
+    codes = [item.product_code for item in items if normalize_known_weight(item.unit_weight) is None]
+    return await product_catalog_service.resolve_weights(session, proposal_number=proposal_number, codes=codes)
+
+
 async def _resolve_item_weight(
     session: AsyncSession,
     *,
@@ -6946,6 +6956,7 @@ async def _resolve_item_weight(
     product_code: str | None,
     quantity: Decimal,
     explicit_unit_weight: Decimal | None,
+    resolved: dict[str, product_catalog_service.ResolvedWeight] | None = None,
 ) -> dict:
     """Camada unica de resolucao de peso: cadastro manual, PDF e API convergem aqui.
 
@@ -6975,7 +6986,8 @@ async def _resolve_item_weight(
             "weight_synced_at": None,
         }
 
-    resolved = await product_catalog_service.resolve_weights(session, proposal_number=proposal_number, codes=[code])
+    if resolved is None:
+        resolved = await product_catalog_service.resolve_weights(session, proposal_number=proposal_number, codes=[code])
     result = resolved.get(code)
     if result is None or result.net_unit_weight is None:
         status = result.status if result is not None else product_catalog_service.STATUS_PENDING
@@ -6997,7 +7009,7 @@ async def _resolve_item_weight(
     }
 
 
-async def _new_item(session: AsyncSession, proposal_id: int, proposal_number: str | None, payload: ProposalItemCreate, actor: User) -> ProposalItem:
+async def _new_item(session: AsyncSession, proposal_id: int, proposal_number: str | None, payload: ProposalItemCreate, actor: User, *, weights: dict[str, product_catalog_service.ResolvedWeight] | None = None) -> ProposalItem:
     produce = _flag_value(payload.produce_internally)
     galvanization = _flag_value(payload.requires_galvanization)
     weight = await _resolve_item_weight(
@@ -7006,6 +7018,7 @@ async def _new_item(session: AsyncSession, proposal_id: int, proposal_number: st
         product_code=payload.product_code,
         quantity=payload.quantity,
         explicit_unit_weight=payload.unit_weight,
+        resolved=weights,
     )
     return ProposalItem(
         proposal_id=proposal_id,

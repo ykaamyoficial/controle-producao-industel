@@ -108,4 +108,15 @@ async def import_proposal_from_nomus(
     _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
 ) -> JSONResponse:
     result = await nomus_integration_service.fetch_proposal_from_nomus(session, payload.identifier)
-    return JSONResponse(content=result.to_dict())
+    content = result.to_dict()
+    content.update(preparar_cadastro(content, origem="NOMUS_API"))
+    return JSONResponse(content=content)
+
+
+@router.get("/proposals/import/status")
+async def import_status(
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_permission(PROPOSALS_CREATE)),
+) -> dict:
+    motivo = nomus_integration_service.motivo_indisponivel(await nomus_integration_service.load_settings(session))
+    return {"nomus_disponivel": motivo is None, "motivo": motivo}

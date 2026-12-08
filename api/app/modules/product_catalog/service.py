@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import partial
 
 import anyio
 from sqlalchemy import select
@@ -115,7 +116,7 @@ async def resolve_via_nomus_proposal(
             return {}
         client = NomusApiClient(base_url=settings_out.base_url, api_key=api_key)
         importer = NomusApiImporter(client)
-        result = await anyio.to_thread.run_sync(importer.fetch_proposal, proposal_number)
+        result = await anyio.to_thread.run_sync(partial(importer.fetch_proposal, proposal_number, enrich_product_weights=True))
     except (NomusApiOrderNotFoundError, NomusApiAmbiguousOrderError) as exc:
         log.info("Peso Nomus nao resolvido por pedido | proposta=%s | motivo=%s", proposal_number, exc)
         return {}
@@ -125,10 +126,11 @@ async def resolve_via_nomus_proposal(
     except OSError:
         log.warning("Falha de rede ao resolver pesos via pedido Nomus | proposta=%s", proposal_number)
         return {}
-    except Exception:
+    except Exception as exc:
         # Peso e enriquecimento auxiliar. Resposta incompleta, timeout de uma
         # dependencia ou erro de parsing nunca deve impedir o fluxo oficial.
-        log.exception("Falha inesperada ao enriquecer pesos via Nomus | proposta=%s", proposal_number)
+        # Sem traceback: a mensagem do erro pode conter o cabecalho com a chave.
+        log.warning("Falha inesperada ao enriquecer pesos via Nomus | proposta=%s | tipo=%s", proposal_number, type(exc).__name__)
         return {}
 
     items_by_code: dict[str, list] = {}

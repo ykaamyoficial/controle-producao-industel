@@ -25,6 +25,14 @@ from api.app.modules.nomus_integration.pipeline.nomus_import_progress import (
     emit_progress,
     progress_percent_for_products,
 )
+from api.app.modules.nomus_integration.pipeline.nomus_proposal_locator import (
+    NomusProposalEnvelopeError,
+    NomusProposalLocateResult,
+    NomusProposalLocator,
+    _identifiers_match,
+    _record_matches_identifier,
+    normalize_requested_identifier,
+)
 from api.app.modules.nomus_integration.pipeline.nomus_product_service import (
     NomusProductService,
     NomusProductWeight,
@@ -144,11 +152,19 @@ class NomusApiImporter:
         self.client = client
         self.max_search_pages = max(1, int(max_search_pages or 1))
         self.product_service = NomusProductService(client)
+        self.locator = NomusProposalLocator(
+            client,
+            page_size=50,
+            neighbor_limit=min(6, max(0, self.max_search_pages - 1)),
+            fallback_max_pages=self.max_search_pages,
+        )
 
     def fetch_proposal(
         self,
         proposal_number: str,
+        *,
         progress_callback: ProgressCallback | None = None,
+        enrich_product_weights: bool = False,
     ) -> StandardProposalImportResult:
         requested = normalize_optional_text(proposal_number)
         if not requested:
@@ -165,31 +181,32 @@ class NomusApiImporter:
         )
         try:
             if requested.isdigit() and not requested.startswith("0"):
-                result = self._fetch_by_internal_id(requested, progress_callback=progress_callback)
+                result = self._fetch_by_internal_id(
+                    requested, progress_callback=progress_callback, enrich_product_weights=enrich_product_weights
+                )
             else:
                 log.info("Importacao Nomus iniciada | endpoint=%s,%s | identificador=%s", PROPOSAL_ENDPOINT, ORDER_ENDPOINT, normalized.safe_log)
-                matches, pages_read, pagination_exhausted, endpoint = self._find_order_in_pages(
-                    requested,
-                    progress_callback=progress_callback,
-                )
-                if not matches:
-                    suffix = "paginacao esgotada" if pagination_exhausted else "limite de paginas atingido"
+                location = self._locate_order_optimized(requested, progress_callback=progress_callback)
+                if not location.matches:
                     raise NomusApiOrderNotFoundError(
-                        f"Nenhuma proposta Nomus encontrada para {normalized.safe_log} nas {pages_read} paginas consultadas ({suffix})."
+                        f"Nenhuma proposta Nomus encontrada para {normalized.safe_log} nas {location.pages_checked} paginas consultadas (busca por pagina estimada e vizinhas)."
                     )
-                if len(matches) > 1:
+                if len(location.matches) > 1:
                     raise NomusApiAmbiguousOrderError(
                         f"Mais de um pedido Nomus foi encontrado para {normalized.safe_log}. Informe o ID interno do pedido."
                     )
                 result = self.convert_order_payload(
-                    matches[0],
+                    location.matches[0],
                     requested_identifier=requested,
-                    endpoint=endpoint,
-                    search_pages=pages_read,
+                    endpoint=location.endpoint,
+                    search_pages=location.pages_checked,
                     progress_callback=progress_callback,
+                    enrich_product_weights=enrich_product_weights,
                 )
         except NomusApiImportError:
             raise
+        except NomusProposalEnvelopeError as exc:
+            raise NomusApiInvalidResponseError(str(exc)) from exc
         except NomusApiClientError as exc:
             raise NomusApiImportError(exc.user_message) from exc
         finally:
@@ -205,6 +222,7 @@ class NomusApiImporter:
         requested: str,
         *,
         progress_callback: ProgressCallback | None = None,
+        enrich_product_weights: bool = False,
     ) -> StandardProposalImportResult:
         normalized = normalize_requested_identifier(requested)
         last_error: Exception | None = None
@@ -233,6 +251,7 @@ class NomusApiImporter:
                     requested_identifier=requested,
                     endpoint=endpoint,
                     progress_callback=progress_callback,
+                    enrich_product_weights=enrich_product_weights,
                 )
             except NomusApiOrderNotFoundError as exc:
                 last_error = exc
@@ -252,6 +271,7 @@ class NomusApiImporter:
         endpoint: str = ORDER_ENDPOINT,
         search_pages: int | None = None,
         progress_callback: ProgressCallback | None = None,
+        enrich_product_weights: bool = False,
     ) -> StandardProposalImportResult:
         order = parse_order_payload(payload)
         unique_products = _unique_product_ids(order.items)
@@ -264,7 +284,8 @@ class NomusApiImporter:
             processed_products=0,
             total_products=len(unique_products),
         )
-        order = self._enrich_order_weights_from_products(order, progress_callback=progress_callback)
+        if enrich_product_weights:
+            order = self._enrich_order_weights_from_products(order, progress_callback=progress_callback)
         if requested_identifier and not _identifier_matches_any(requested_identifier, order):
             normalized = normalize_requested_identifier(requested_identifier)
             raise NomusApiOrderNotFoundError(f"O pedido retornado nao corresponde a {normalized.safe_log}.")
@@ -295,57 +316,34 @@ class NomusApiImporter:
         )
         return result
 
-    def _find_order_in_pages(
+    def _locate_order_optimized(
         self,
         requested_identifier: str,
         *,
         progress_callback: ProgressCallback | None = None,
-    ) -> tuple[list[dict[str, Any]], int, bool, str]:
-        matches: list[dict[str, Any]] = []
-        total_pages_read = 0
-        last_endpoint = PROPOSAL_ENDPOINT
+    ) -> NomusProposalLocateResult:
+        total_pages_checked = 0
+        last_result = NomusProposalLocateResult([], PROPOSAL_ENDPOINT, None, 0, None, False)
         for endpoint in (PROPOSAL_ENDPOINT, ORDER_ENDPOINT):
-            endpoint_matches: list[dict[str, Any]] = []
-            pagination_exhausted = False
-            pages_read = 0
-            for page in range(1, self.max_search_pages + 1):
+            result = self.locator.locate_proposal(
+                requested_identifier,
+                endpoint,
+                progress_callback=lambda detail: _progress(
+                    progress_callback, STAGE_SEARCH, "Localizando a proposta", detail=detail, indeterminate=True
+                ),
+            )
+            total_pages_checked += result.pages_checked
+            last_result = replace(result, pages_checked=total_pages_checked)
+            if last_result.found:
                 _progress(
                     progress_callback,
                     STAGE_SEARCH,
-                    "Localizando a proposta",
-                    detail=f"Consultando pagina {page} em {endpoint}.",
-                    indeterminate=True,
+                    "Proposta localizada",
+                    PROGRESS_RANGES[STAGE_SEARCH][1],
+                    detail=f"Encontrada em {endpoint}, pagina {last_result.matched_page}.",
                 )
-                payload = self._client_get(endpoint, params={"pagina": page})
-                pages_read = page
-                total_pages_read += 1
-                records = _extract_order_list(payload)
-                log.info(
-                    "Pagina Nomus consultada | endpoint=%s | pagina=%s | registros=%s | raiz=%s | chaves=%s",
-                    endpoint,
-                    page,
-                    len(records),
-                    type(payload).__name__,
-                    _safe_payload_keys(payload),
-                )
-                endpoint_matches.extend(record for record in records if _record_matches_identifier(requested_identifier, record))
-                if endpoint_matches:
-                    _progress(
-                        progress_callback,
-                        STAGE_SEARCH,
-                        "Proposta localizada",
-                        PROGRESS_RANGES[STAGE_SEARCH][1],
-                        detail=f"Encontrada em {endpoint}, pagina {page}.",
-                    )
-                    break
-                if len(records) < 50:
-                    pagination_exhausted = True
-                    break
-            if endpoint_matches:
-                return endpoint_matches, pages_read, pagination_exhausted, endpoint
-            matches = endpoint_matches
-            last_endpoint = endpoint
-        return matches, total_pages_read, False, last_endpoint
+                break
+        return last_result
 
     def _client_get(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any] | list[Any]:
         return self.client.get(endpoint, params=params)
@@ -435,14 +433,6 @@ class NomusApiImporter:
                 avoided_calls,
             )
         return replace(order, items=enriched)
-
-
-@dataclass(frozen=True)
-class _NormalizedIdentifier:
-    prefix: str | None
-    number: str | None
-    compact: str
-    safe_log: str
 
 
 def parse_order_payload(payload: dict[str, Any]) -> NomusApiOrder:
@@ -630,19 +620,6 @@ def build_standard_result(order: NomusApiOrder, *, endpoint: str, search_pages: 
     )
 
 
-def normalize_requested_identifier(value: str) -> _NormalizedIdentifier:
-    text = normalize_identifier(value) or ""
-    compact = re.sub(r"[\s._/-]+", "", text)
-    match = re.match(r"^([A-Z]+)0*([0-9]+)$", compact)
-    if match:
-        prefix, number = match.groups()
-        safe = f"{prefix}{number.zfill(5)}"
-        return _NormalizedIdentifier(prefix, str(int(number)), compact, safe)
-    if compact.isdigit():
-        return _NormalizedIdentifier(None, str(int(compact)), compact, f"ID:{int(compact)}")
-    return _NormalizedIdentifier(None, None, compact, compact[:24])
-
-
 def _identifier_matches_any(requested: str, order: NomusApiOrder) -> bool:
     if requested.isdigit() and order.raw_id and str(order.raw_id).strip() == requested.strip():
         return True
@@ -651,31 +628,6 @@ def _identifier_matches_any(requested: str, order: NomusApiOrder) -> bool:
         for candidate in (order.codigo_pedido, order.id_externo, order.raw_id)
         if candidate
     )
-
-
-def _record_matches_identifier(requested: str, record: dict[str, Any]) -> bool:
-    candidates = (
-        record.get("codigoPedido"),
-        record.get("proposta"),
-        record.get("codigoProposta"),
-        record.get("numeroProposta"),
-        record.get("idExterno"),
-        record.get("numeroPedido"),
-        record.get("pedido"),
-        record.get("proposta"),
-        record.get("id"),
-    )
-    return any(_identifiers_match(requested, candidate) for candidate in candidates if candidate is not None)
-
-
-def _identifiers_match(left: Any, right: Any) -> bool:
-    a = normalize_requested_identifier(str(left))
-    b = normalize_requested_identifier(str(right))
-    if a.prefix or b.prefix:
-        return a.prefix == b.prefix and a.number == b.number
-    if a.number is not None and b.number is not None:
-        return a.number == b.number
-    return a.compact == b.compact
 
 
 def _coerce_order_payload(payload: Any) -> dict[str, Any]:
