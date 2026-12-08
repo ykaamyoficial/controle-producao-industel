@@ -11,6 +11,8 @@ from api.app.modules.proposals.number_key import match_key
 
 class ProposalItemSummary(BaseModel):
     id: int
+    # O desktop trava a tabela (e apaga os itens ao salvar) quando este campo falta.
+    proposal_id: int
     legacy_id: int | None = None
     item_number: str
     product_code: str | None = None
@@ -40,7 +42,6 @@ class ProposalItemSummary(BaseModel):
 
 
 class ProposalItemDetail(ProposalItemSummary):
-    proposal_id: int
     legacy_current_process_id: int | None = None
     delivered_at: datetime | None = None
     legacy_updated_at: datetime | None = None
