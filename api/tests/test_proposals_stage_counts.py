@@ -131,6 +131,24 @@ class ProposalStageCountsTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/proposals?stage=xx", headers=self.headers).status_code, 422)
         self.assertEqual(self.client.get("/api/v1/proposals?deadline=xx", headers=self.headers).status_code, 422)
 
+    def test_list_item_stage_matches_filter_and_counts_including_cancelled_by_status_only(self):
+        self._seed()
+        self._make("CP10008", area="ALMOXARIFADO")  # area desconhecida
+        self._make("CP10009", area="PRODUCAO", status="CANCELADA")  # cancelada so pelo status, flag falsa
+        items = self.client.get("/api/v1/proposals?limit=200", headers=self.headers).json()["items"]
+        got = {i["proposal_number"]: i["stage"] for i in items}
+        self.assertEqual(got["CP10001"], "aguardando_liberacao")
+        self.assertEqual(got["CP10006"], "entregue")
+        for number in ("CP10007", "CP10008", "CP10009"):
+            self.assertIsNone(got[number], number)
+        counts = self.client.get("/api/v1/proposals/stage-counts", headers=self.headers).json()
+        self.assertEqual(counts["sem_etapa"], 3)
+        for name, n in counts["stages"].items():
+            filtered = self.client.get(f"/api/v1/proposals?stage={name}&limit=200", headers=self.headers).json()["items"]
+            self.assertEqual(len(filtered), n, name)
+            self.assertEqual({i["stage"] for i in filtered}, {name} if n else set(), name)
+            self.assertEqual(sum(1 for v in got.values() if v == name), n, name)
+
     def test_stage_counts_denied_without_permission(self):
         operator = asyncio.run(self._operator_headers())
         self.assertEqual(self.client.get("/api/v1/proposals/stage-counts", headers=operator).status_code, 403)

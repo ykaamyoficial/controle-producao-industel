@@ -469,7 +469,7 @@ async def list_proposals(
     deadline: str | None = None,
 ) -> PaginatedProposalResponse:
     stmt = _controle_geral_select(
-        select(Proposal),
+        select(Proposal, _stage_sql().label("stage")),
         proposal_number=proposal_number,
         customer=customer,
         project=project,
@@ -489,13 +489,14 @@ async def list_proposals(
     total = int((await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one())
     sort_column = SORT_FIELDS.get(sort_by, Proposal.synced_at)
     order = sort_column.desc() if sort_dir == "desc" else sort_column.asc()
-    rows = (await session.execute(stmt.order_by(order, Proposal.id.asc()).limit(limit).offset(offset))).scalars().all()
+    pairs = (await session.execute(stmt.order_by(order, Proposal.id.asc()).limit(limit).offset(offset))).all()
     from api.app.modules.proposals.family import partials_overview
 
-    overview = await partials_overview(session, [int(row.id) for row in rows])
+    overview = await partials_overview(session, [int(row.id) for row, _ in pairs])
     items = []
-    for row in rows:
+    for row, row_stage in pairs:
         entry = proposal_list_item(row)
+        entry["stage"] = row_stage
         badges = overview.get(int(row.id), [])
         entry["partials_count"] = len(badges)
         entry["partials"] = badges

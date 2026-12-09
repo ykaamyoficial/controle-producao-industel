@@ -81,6 +81,8 @@ class ProposalListItem(BaseModel):
     # So a lista geral preenche (consulta unica das maes da pagina); nos demais usos ficam vazios.
     partials_count: int = 0
     partials: list[PartialBadge] = Field(default_factory=list)
+    # Etapa do Controle Geral (mesma regra de stage-counts/filtro); so a lista geral preenche. None = cancelada/area desconhecida.
+    stage: str | None = None
 
 
 class ProposalDetail(ProposalListItem):
