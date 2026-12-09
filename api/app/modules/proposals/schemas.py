@@ -2120,6 +2120,7 @@ class ProposalUndoCandidateResponse(BaseModel):
 
 class ProposalStageCounts(BaseModel):
     stages: dict[str, int]
+    sem_etapa: int
     total: int
     atrasadas: int
     vencem_7d: int

@@ -33,7 +33,13 @@ class ProposalStageCountsTests(unittest.TestCase):
     def _make(self, number, *, area="CONTROLE_GERAL", status="AGUARDANDO_LIBERACAO", deadline=None, cancelled=False, completed=False):
         response = self.client.post("/api/v1/proposals", json=_proposal_payload(number), headers=self.headers)
         self.assertEqual(response.status_code, 201)
-        asyncio.run(self._set(response.json()["id"], area, status, deadline, cancelled, completed))
+        pid = response.json()["id"]
+        asyncio.run(self._set(pid, area, status, deadline, cancelled, completed))
+        return pid
+
+    async def _adopt(self, child_id, parent_id):
+        async with get_engine().begin() as conn:
+            await conn.execute(text("UPDATE proposals SET parent_proposal_id=:p, partial_number=1 WHERE id=:c"), {"p": parent_id, "c": child_id})
 
     async def _set(self, pid, area, status, deadline, cancelled, completed):
         async with get_engine().begin() as conn:
@@ -59,7 +65,8 @@ class ProposalStageCountsTests(unittest.TestCase):
             body["stages"],
             {"aguardando_liberacao": 1, "em_producao": 2, "em_galvanizacao": 1, "em_expedicao": 1, "entregue": 1},
         )
-        self.assertEqual(body["total"], 6)
+        self.assertEqual(body["sem_etapa"], 1)  # a cancelada
+        self.assertEqual(body["total"], 7)
         self.assertEqual(body["atrasadas"], 1)
         self.assertEqual(body["vencem_7d"], 2)
 
@@ -68,10 +75,44 @@ class ProposalStageCountsTests(unittest.TestCase):
         body = self.client.get("/api/v1/proposals/stage-counts?search=CP10002", headers=self.headers).json()
         self.assertEqual(body["stages"]["em_producao"], 1)
         self.assertEqual(body["total"], 1)
+        self.assertEqual(body["sem_etapa"], 0)
         self.assertEqual(body["atrasadas"], 1)
         self.assertEqual(body["vencem_7d"], 0)
         by_area = self.client.get("/api/v1/proposals/stage-counts?current_area=PRODUCAO", headers=self.headers).json()
         self.assertEqual(by_area["total"], 2)
+
+    def test_total_matches_list_all_tab_and_each_stage(self):
+        self._seed()
+        self._make("CP10008", area="ALMOXARIFADO")  # area desconhecida: sem etapa, mas na lista "Todas"
+        for query in ("", "search=CP1000", "current_area=PRODUCAO", "is_cancelled=false"):
+            counts = self.client.get(f"/api/v1/proposals/stage-counts?{query}", headers=self.headers).json()
+            listed = self.client.get(f"/api/v1/proposals?{query}&limit=200", headers=self.headers).json()
+            self.assertEqual(counts["total"], listed["total"], query)
+            self.assertEqual(sum(counts["stages"].values()) + counts["sem_etapa"], counts["total"], query)
+            for name, n in counts["stages"].items():
+                self.assertEqual(self.client.get(f"/api/v1/proposals?{query}&stage={name}", headers=self.headers).json()["total"], n, (query, name))
+        counts = self.client.get("/api/v1/proposals/stage-counts", headers=self.headers).json()
+        self.assertEqual(counts["sem_etapa"], 2)  # cancelada + area desconhecida
+
+    def test_child_is_not_counted_separately(self):
+        mother = self._make("CP10010", area="PRODUCAO", status="INICIADO")
+        child = self._make("CP10011", area="EXPEDICAO", status="EM_SEPARACAO")
+        asyncio.run(self._adopt(child, mother))
+        body = self.client.get("/api/v1/proposals/stage-counts", headers=self.headers).json()
+        # shortcut documentado: conta so na etapa da mae
+        self.assertEqual(body["stages"]["em_producao"], 1)
+        self.assertEqual(body["stages"]["em_expedicao"], 0)
+        self.assertEqual(body["total"], 1)
+
+    def test_delivered_by_completed_flag_or_status_even_in_production_area(self):
+        self._make("CP10020", area="PRODUCAO", status="INICIADO", completed=True)
+        self._make("CP10021", area="PRODUCAO", status="ENTREGUE")
+        body = self.client.get("/api/v1/proposals/stage-counts", headers=self.headers).json()
+        self.assertEqual(body["stages"]["entregue"], 2)
+        self.assertEqual(body["stages"]["em_producao"], 0)
+
+    def test_stage_counts_invalid_param_is_422(self):
+        self.assertEqual(self.client.get("/api/v1/proposals/stage-counts?is_partial=x", headers=self.headers).status_code, 422)
 
     def test_list_filters_by_stage_and_deadline(self):
         self._seed()

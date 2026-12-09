@@ -385,16 +385,17 @@ def _today_local() -> date:
     return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 
 
-def _apply_deadline_filter(stmt: Select, deadline: str | None) -> Select:
+def _deadline_clause(deadline: str, today: date):
     """`atrasadas`: prazo < hoje (America/Sao_Paulo); `vence_7d`: prazo de hoje ate hoje+7. Ambos so para
     propostas nao canceladas e ainda nao entregues."""
-    if not deadline:
-        return stmt
-    today = _today_local()
     open_clause = _stage_sql().is_not(None) & (_stage_sql() != "entregue") & Proposal.deadline_date.is_not(None)
     if deadline == "atrasadas":
-        return stmt.where(open_clause, Proposal.deadline_date < today)
-    return stmt.where(open_clause, Proposal.deadline_date >= today, Proposal.deadline_date <= today + timedelta(days=7))
+        return open_clause & (Proposal.deadline_date < today)
+    return open_clause & (Proposal.deadline_date >= today) & (Proposal.deadline_date <= today + timedelta(days=7))
+
+
+def _apply_deadline_filter(stmt: Select, deadline: str | None) -> Select:
+    return stmt.where(_deadline_clause(deadline, _today_local())) if deadline else stmt
 
 
 def _controle_geral_select(stmt: Select, *, search: str | None, **filters) -> Select:
@@ -410,17 +411,39 @@ def _controle_geral_select(stmt: Select, *, search: str | None, **filters) -> Se
 
 
 async def proposal_stage_counts(session: AsyncSession, *, search: str | None, **filters) -> dict:
-    """Totais por etapa + atrasadas + vencem em 7 dias, com os mesmos filtros da listagem (sem etapa/prazo)."""
+    """Totais por etapa + atrasadas + vencem em 7 dias, com os mesmos filtros da listagem (sem etapa/prazo).
+
+    `total` = todas as maes do filtro (aba "Todas" da lista): soma das etapas + `sem_etapa` (canceladas e
+    area desconhecida).
+
+    shortcut: a etapa e o `current_area` da mae; a UI consolida a familia por quantidades dos itens
+    (family.consolidate, MIXED) e uma mae com parciais em lugares diferentes mostra varias etapas no rotulo,
+    mas conta so na etapa da mae. Alinhar exigiria o stage_ledger por item em SQL; trocar se o negocio
+    pedir contagem por familia.
+    """
+    today = _today_local()
+    stage = _stage_sql()
     rows = (await session.execute(
-        _controle_geral_select(select(_stage_sql().label("stage"), func.count()), search=search, **filters).group_by("stage")
+        _controle_geral_select(
+            select(
+                stage.label("stage"),
+                func.count(),
+                func.count().filter(_deadline_clause("atrasadas", today)),
+                func.count().filter(_deadline_clause("vence_7d", today)),
+            ),
+            search=search, **filters,
+        ).group_by("stage")
     )).all()
     by_stage = {name: 0 for name in CONTROLE_GERAL_STAGES}
-    for name, count in rows:
-        if name is not None:
+    no_stage = late = soon = 0
+    for name, count, n_late, n_soon in rows:
+        if name is None:
+            no_stage += int(count)
+        else:
             by_stage[name] = int(count)
-    late = int((await session.execute(select(func.count()).select_from(_apply_deadline_filter(_controle_geral_select(select(Proposal.id), search=search, **filters), "atrasadas").subquery()))).scalar_one())
-    soon = int((await session.execute(select(func.count()).select_from(_apply_deadline_filter(_controle_geral_select(select(Proposal.id), search=search, **filters), "vence_7d").subquery()))).scalar_one())
-    return {"stages": by_stage, "total": sum(by_stage.values()), "atrasadas": late, "vencem_7d": soon, "today": _today_local().isoformat()}
+        late += int(n_late)
+        soon += int(n_soon)
+    return {"stages": by_stage, "sem_etapa": no_stage, "total": sum(by_stage.values()) + no_stage, "atrasadas": late, "vencem_7d": soon, "today": today.isoformat()}
 
 
 async def list_proposals(
