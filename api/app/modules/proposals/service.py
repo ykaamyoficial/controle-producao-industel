@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, and_, case, exists, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
@@ -354,6 +355,74 @@ def _production_active_status_clause():
     return _production_status_sql().in_(sorted(candidates))
 
 
+CONTROLE_GERAL_STAGES = ("aguardando_liberacao", "em_producao", "em_galvanizacao", "em_expedicao", "entregue")
+_STAGE_BY_AREA = {
+    "CONTROLE_GERAL": "aguardando_liberacao",
+    "PRODUCAO": "em_producao",
+    "GALVANIZACAO": "em_galvanizacao",
+    "EXPEDICAO": "em_expedicao",
+    "FINALIZADO": "entregue",
+}
+
+
+def _stage_sql():
+    """Etapa do Controle Geral, derivada de `current_area` (mesma area que o desktop mostra como etapa).
+
+    Entregue = area FINALIZADO, `is_completed` ou status ENTREGUE (a area pode ficar em PRODUCAO com
+    pendencia interna, mas so vira ENTREGUE quando nada falta). Cancelada nao tem etapa (NULL).
+    Area desconhecida tambem fica sem etapa.
+    """
+    delivered = (Proposal.current_area == "FINALIZADO") | Proposal.is_completed.is_(True) | (Proposal.current_status == "ENTREGUE")
+    return case(
+        (~operational_clause(), None),
+        (delivered, "entregue"),
+        *[(Proposal.current_area == area, stage) for area, stage in _STAGE_BY_AREA.items() if stage != "entregue"],
+        else_=None,
+    )
+
+
+def _today_local() -> date:
+    return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+
+
+def _apply_deadline_filter(stmt: Select, deadline: str | None) -> Select:
+    """`atrasadas`: prazo < hoje (America/Sao_Paulo); `vence_7d`: prazo de hoje ate hoje+7. Ambos so para
+    propostas nao canceladas e ainda nao entregues."""
+    if not deadline:
+        return stmt
+    today = _today_local()
+    open_clause = _stage_sql().is_not(None) & (_stage_sql() != "entregue") & Proposal.deadline_date.is_not(None)
+    if deadline == "atrasadas":
+        return stmt.where(open_clause, Proposal.deadline_date < today)
+    return stmt.where(open_clause, Proposal.deadline_date >= today, Proposal.deadline_date <= today + timedelta(days=7))
+
+
+def _controle_geral_select(stmt: Select, *, search: str | None, **filters) -> Select:
+    stmt = _filtered_select(stmt, **filters)
+    # O Controle Geral representa a proposta mae. Filhas continuam visiveis
+    # apenas nas areas operacionais em que seus itens realmente estao.
+    stmt = stmt.where(Proposal.parent_proposal_id.is_(None))
+    # Busca geral (numero, cliente, obra, lote), igual a das listas de area.
+    search_clause = _proposal_search_clause(search)
+    if search_clause is not None:
+        stmt = stmt.where(search_clause)
+    return stmt
+
+
+async def proposal_stage_counts(session: AsyncSession, *, search: str | None, **filters) -> dict:
+    """Totais por etapa + atrasadas + vencem em 7 dias, com os mesmos filtros da listagem (sem etapa/prazo)."""
+    rows = (await session.execute(
+        _controle_geral_select(select(_stage_sql().label("stage"), func.count()), search=search, **filters).group_by("stage")
+    )).all()
+    by_stage = {name: 0 for name in CONTROLE_GERAL_STAGES}
+    for name, count in rows:
+        if name is not None:
+            by_stage[name] = int(count)
+    late = int((await session.execute(select(func.count()).select_from(_apply_deadline_filter(_controle_geral_select(select(Proposal.id), search=search, **filters), "atrasadas").subquery()))).scalar_one())
+    soon = int((await session.execute(select(func.count()).select_from(_apply_deadline_filter(_controle_geral_select(select(Proposal.id), search=search, **filters), "vence_7d").subquery()))).scalar_one())
+    return {"stages": by_stage, "total": sum(by_stage.values()), "atrasadas": late, "vencem_7d": soon, "today": _today_local().isoformat()}
+
+
 async def list_proposals(
     session: AsyncSession,
     *,
@@ -373,8 +442,10 @@ async def list_proposals(
     limit: int,
     offset: int,
     search: str | None = None,
+    stage: str | None = None,
+    deadline: str | None = None,
 ) -> PaginatedProposalResponse:
-    stmt = _filtered_select(
+    stmt = _controle_geral_select(
         select(Proposal),
         proposal_number=proposal_number,
         customer=customer,
@@ -387,14 +458,11 @@ async def list_proposals(
         date_from=date_from,
         date_to=date_to,
         updated_after=updated_after,
+        search=search,
     )
-    # O Controle Geral representa a proposta mae. Filhas continuam visiveis
-    # apenas nas areas operacionais em que seus itens realmente estao.
-    stmt = stmt.where(Proposal.parent_proposal_id.is_(None))
-    # Busca geral (numero, cliente, obra, lote), igual a das listas de area.
-    search_clause = _proposal_search_clause(search)
-    if search_clause is not None:
-        stmt = stmt.where(search_clause)
+    if stage:
+        stmt = stmt.where(_stage_sql() == stage)
+    stmt = _apply_deadline_filter(stmt, deadline)
     total = int((await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one())
     sort_column = SORT_FIELDS.get(sort_by, Proposal.synced_at)
     order = sort_column.desc() if sort_dir == "desc" else sort_column.asc()

@@ -98,6 +98,7 @@ from api.app.modules.proposals.schemas import (
     ProductionPauseRequest,
     ProductionProposalDetail,
     ProductionResumeRequest,
+    ProposalStageCounts,
     ProductionStartRequest,
     RemanagementAvailabilityRequest,
     RemanagementAvailabilityResponse,
@@ -122,6 +123,9 @@ from api.app.modules.proposals.schemas import (
 
 router = APIRouter(tags=["proposals"])
 
+STAGE_PATTERN = "^(aguardando_liberacao|em_producao|em_galvanizacao|em_expedicao|entregue)$"
+DEADLINE_PATTERN = "^(atrasadas|vence_7d)$"
+
 
 @router.get("/proposals", response_model=PaginatedProposalResponse)
 async def list_proposals(
@@ -137,6 +141,8 @@ async def list_proposals(
     date_to: date | None = None,
     updated_after: datetime | None = None,
     search: str | None = Query(default=None, max_length=180),
+    stage: str | None = Query(default=None, pattern=STAGE_PATTERN),
+    deadline: str | None = Query(default=None, pattern=DEADLINE_PATTERN),
     sort_by: str = Query(default="updated_at", pattern="^(proposal_number|proposal_date|deadline_date|legacy_updated_at|synced_at|updated_at)$"),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
@@ -158,10 +164,37 @@ async def list_proposals(
         date_to=date_to,
         updated_after=updated_after,
         search=search,
+        stage=stage,
+        deadline=deadline,
         sort_by=sort_by,
         sort_dir=sort_dir,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get("/proposals/stage-counts", response_model=ProposalStageCounts)
+async def proposal_stage_counts(
+    proposal_number: str | None = Query(default=None, max_length=80),
+    customer: str | None = Query(default=None, max_length=180),
+    project: str | None = Query(default=None, max_length=180),
+    current_area: str | None = Query(default=None, max_length=80),
+    current_status: str | None = Query(default=None, max_length=120),
+    is_partial: bool | None = None,
+    is_cancelled: bool | None = None,
+    is_completed: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    updated_after: datetime | None = None,
+    search: str | None = Query(default=None, max_length=180),
+    session: AsyncSession = Depends(get_db_session),
+    _actor: User = Depends(require_permission(PROPOSALS_VIEW)),
+):
+    """Contadores das abas do Controle Geral: mesmos filtros e permissao de `GET /proposals` (sem etapa/prazo)."""
+    return await service.proposal_stage_counts(
+        session, proposal_number=proposal_number, customer=customer, project=project, current_area=current_area,
+        current_status=current_status, is_partial=is_partial, is_cancelled=is_cancelled, is_completed=is_completed,
+        date_from=date_from, date_to=date_to, updated_after=updated_after, search=search,
     )
 
 

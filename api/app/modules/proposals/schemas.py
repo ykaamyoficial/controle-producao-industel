@@ -2116,3 +2116,11 @@ class ProposalUndoCandidateResponse(BaseModel):
     blockers: list[ProposalUndoBlocker] = Field(default_factory=list)
     changes: list[ProposalUndoChange] = Field(default_factory=list)
     side_effects: list[ProposalUndoSideEffect] = Field(default_factory=list)
+
+
+class ProposalStageCounts(BaseModel):
+    stages: dict[str, int]
+    total: int
+    atrasadas: int
+    vencem_7d: int
+    today: str
