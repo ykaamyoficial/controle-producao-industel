@@ -25,7 +25,7 @@ param(
     [ValidateSet('Sucesso', 'FalhaPonteiro')][string]$Cenario = 'Sucesso',
     [string]$Dist = '',
     [string]$OldVersion = '2.10.0',
-    [string]$NewVersion = '2.10.2',
+    [string]$NewVersion = '2.10.3',
     [string]$OldUpdaterRepo = ''   # controle negativo: roda 'python -m app.updater' deste checkout antigo (sem --no-elevate) no lugar do Updater.exe novo
 )
 $ErrorActionPreference = 'Stop'
